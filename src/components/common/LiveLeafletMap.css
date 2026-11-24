@@ -1,0 +1,493 @@
+/* ========================================================
+   Live Leaflet OpenStreetMap Component Styles
+   ======================================================== */
+
+.live-leaflet-map-wrapper {
+  position: relative;
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 16px rgba(0, 90, 80, 0.04);
+}
+
+.leaflet-map-container {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+/* Floating Control Ribbon */
+.map-floating-ribbon {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  z-index: 1000;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  padding: 6px 12px;
+  border-radius: 30px;
+  border: 1px solid rgba(0, 90, 80, 0.15);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.ribbon-route-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ribbon-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #005A50;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.ribbon-select {
+  border: none;
+  background: #f0fdf9;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 16px;
+  outline: none;
+  cursor: pointer;
+  max-width: 260px;
+}
+
+.ribbon-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ribbon-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  padding: 5px 10px;
+  border-radius: 16px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.ribbon-btn:hover {
+  background: #005A50;
+  color: #ffffff;
+  border-color: #005A50;
+}
+
+.ribbon-btn:hover svg {
+  color: #ffffff !important;
+}
+
+/* Custom Marker Styling */
+.custom-leaflet-div-icon,
+.custom-bus-div-icon {
+  background: transparent !important;
+  border: none !important;
+}
+
+/* 1. CDGI Campus Marker */
+.leaflet-cdgi-campus-marker {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.leaflet-cdgi-campus-marker .marker-pulse {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(242, 106, 33, 0.35);
+  animation: pulse-ring 2s infinite ease-out;
+}
+
+.leaflet-cdgi-campus-marker .marker-inner.cdgi-hub {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #F26A21;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  box-shadow: 0 4px 10px rgba(242, 106, 33, 0.5);
+  border: 2px solid #ffffff;
+}
+
+.leaflet-cdgi-campus-marker .marker-callout {
+  position: absolute;
+  top: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #F26A21;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+
+/* 2. Transit Stop Marker */
+.leaflet-transit-stop-marker {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid #005A50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+  cursor: pointer;
+}
+
+.leaflet-transit-stop-marker .stop-badge {
+  font-size: 9px;
+  font-weight: 800;
+  color: #005A50;
+}
+
+/* 3. Live Bus Marker */
+.leaflet-live-bus-marker {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.leaflet-live-bus-marker .bus-pulse-ring {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(0, 90, 80, 0.35);
+  animation: pulse-ring 1.8s infinite ease-out;
+}
+
+.leaflet-live-bus-marker .bus-badge-inner {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #005A50;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  box-shadow: 0 4px 10px rgba(0, 90, 80, 0.4);
+  border: 2px solid #ffffff;
+}
+
+.leaflet-live-bus-marker .bus-label-tag {
+  position: absolute;
+  top: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #005A50;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 8px;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); opacity: 0.8; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+/* Popup Card */
+.leaflet-popup-card {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #0f172a;
+}
+
+.leaflet-popup-card .popup-header {
+  padding: 8px 12px;
+  background: #f1f5f9;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  font-size: 13px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.leaflet-popup-card .popup-body {
+  padding: 10px 12px;
+}
+
+.leaflet-popup-card .popup-body p {
+  margin: 3px 0;
+}
+
+.leaflet-popup-card .popup-timings {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+
+/* Bottom Legend */
+.leaflet-map-bottom-legend {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 1000;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  padding: 6px 12px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  border: 1px solid rgba(0,0,0,0.06);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.line-route {
+  width: 18px;
+  height: 4px;
+  background: #005A50;
+  border-radius: 2px;
+}
+
+.dot-stop {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #005A50;
+}
+
+/* ========================================================
+   Enhanced Network View, Search & Telemetry Controls
+   ======================================================== */
+
+.map-view-toggle-pills {
+  display: flex;
+  background: #f1f5f9;
+  border-radius: 20px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.view-pill-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 4px 10px;
+  border-radius: 16px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.view-pill-btn:hover {
+  color: #0f172a;
+}
+
+.view-pill-btn.active {
+  background: #005A50;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 90, 80, 0.25);
+}
+
+.map-search-box-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  max-width: 280px;
+}
+
+.map-search-box-wrap .search-icon {
+  position: absolute;
+  left: 9px;
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.map-search-input {
+  width: 100%;
+  padding: 5px 10px 5px 28px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  font-size: 11.5px;
+  color: #0f172a;
+  outline: none;
+  transition: all 0.18s ease;
+  font-family: inherit;
+}
+
+.map-search-input:focus {
+  background: #ffffff;
+  border-color: #005A50;
+  box-shadow: 0 0 0 2px rgba(0, 90, 80, 0.12);
+}
+
+.map-search-dropdown-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 6px;
+  background: #ffffff;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 2000;
+}
+
+.map-search-item {
+  padding: 8px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.map-search-item:last-child {
+  border-bottom: none;
+}
+
+.map-search-item:hover {
+  background: #f0fdf9;
+}
+
+.map-search-item strong {
+  font-size: 11.5px;
+  color: #005A50;
+}
+
+.map-search-item small {
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+.leaflet-network-bus-pill {
+  background: #ffffff;
+  border: 2px solid #005A50;
+  border-radius: 12px;
+  padding: 1px 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+  font-size: 10px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.bus-tiny-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ribbon-btn.highlight {
+  background: #005A50;
+  color: #ffffff;
+  border-color: #005A50;
+}
+
+.ribbon-btn.highlight:hover {
+  background: #00453d;
+}
+
+.map-bottom-telemetry-badge {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+  padding: 6px 14px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.live-dot-pulse {
+  color: #10b981;
+  font-size: 12px;
+  animation: pulse-dot 1.4s infinite;
+}
+
+@keyframes pulse-dot {
+  0% { opacity: 1; }
+  50% { opacity: 0.3; }
+  100% { opacity: 1; }
+}
+
+@media (max-width: 900px) {
+  .map-floating-ribbon {
+    flex-wrap: wrap;
+    border-radius: 14px;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+  }
+  .map-search-box-wrap {
+    max-width: 100%;
+    order: 4;
+  }
+}

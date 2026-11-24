@@ -1,0 +1,1056 @@
+import React, { useState, useMemo } from 'react';
+import {
+  LayoutDashboard,
+  MapPin,
+  Route as RouteIcon,
+  Bus as BusIcon,
+  GraduationCap,
+  Bell,
+  BarChart3,
+  Settings as SettingsIcon,
+  LogOut,
+  Search,
+  Plus,
+  Trash2,
+  Edit2,
+  Clock,
+  ShieldCheck,
+  Radio,
+  FileDown,
+  Navigation,
+  ChevronRight,
+  ChevronDown,
+  User,
+  Users,
+  AlertTriangle,
+  CheckCircle2,
+  Wrench,
+  Fuel,
+  MessageSquare,
+  ArrowUpRight,
+  Minus,
+  Zap
+} from 'lucide-react';
+import { CampusRideLogo } from '../common/BrandLogos';
+import LiveLeafletMap from '../common/LiveLeafletMap';
+import UnifiedSettings from '../common/UnifiedSettings';
+import { CDGI_BUSES, CDGI_ROUTES, CDGI_TRANSIT_STATS, CDGI_ALL_STOPS } from '../../data/transitDatabase';
+import './AdminDashboard.css';
+
+const adminAvatarUrl = "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80";
+
+const initialSeed = {
+  buses: CDGI_BUSES,
+  routes: CDGI_ROUTES,
+  stops: CDGI_ALL_STOPS.slice(0, 50),
+  students: [
+    { id: 1, studentId: 'CDGI1001', name: 'Riya Sharma', department: 'CSE - 2nd Year', bus: 'Bus #6' },
+    { id: 2, studentId: 'CDGI1002', name: 'Aarav Patel', department: 'IT - 3rd Year', bus: 'Bus #1' },
+    { id: 3, studentId: 'CDGI1003', name: 'Ananya Jain', department: 'ECE - 1st Year', bus: 'Bus #4' },
+    { id: 4, studentId: 'CDGI1004', name: 'Harsh Gawde', department: 'AI & DS - 3rd Year', bus: 'Bus #4' }
+  ],
+  activities: [
+    { id: 1, title: 'Bus #4 (NATTHU SINGH) reached Main Gate', detail: 'Route 4 • 2 min ago', type: 'bus', color: 'green' },
+    { id: 2, title: 'Bus #2 (MR. JAVED) delayed by 5 mins at Regal Sqr', detail: 'Route 2 • 12 min ago', type: 'alert', color: 'orange' },
+    { id: 3, title: 'Student Riya Sharma boarded Bus #6 at Palasia', detail: 'Route 6 • 18 min ago', type: 'student', color: 'blue' },
+    { id: 4, title: 'Bus #7 (MR. MADAN) entered Kampel', detail: 'Route 7 • 25 min ago', type: 'bus', color: 'green' }
+  ],
+  recentNotifications: [
+    { id: 1, title: 'Maintenance required for Bus #7 (MR. MADAN)', detail: 'Engine check scheduled • 1 hr ago', icon: Wrench, color: 'red' },
+    { id: 2, title: 'Route 3 (MR. ASHU) Morning Schedule Active', detail: 'Vijay Nagar to CDGI Main Gate • 3 hrs ago', icon: Plus, color: 'green' },
+    { id: 3, title: 'Route 12 (MR. AZHAR KHAN) Traffic Advisory', detail: 'Bada Ganpati route normal • 5 hrs ago', icon: MessageSquare, color: 'blue' },
+    { id: 4, title: 'Reminder: Fuel refill for Bus #5 (MR. MUNNALAL)', detail: 'Due in 2 days • 6 hrs ago', icon: Fuel, color: 'orange' }
+  ]
+};
+
+export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [data, setData] = useState(initialSeed);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedBusId, setSelectedBusId] = useState(4);
+  const [mapZoom, setMapZoom] = useState(1);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [modalType, setModalType] = useState(null); // 'bus' | 'route' | 'stop' | 'notification'
+  const [toastMessage, setToastMessage] = useState('');
+
+  const [newBus, setNewBus] = useState({ number: '', driver: '', route: 'Route A', location: 'CDGI Main Gate', status: 'On Time' });
+  const [newRoute, setNewRoute] = useState({ name: '', start: '', destination: '', stops: 5 });
+  const [newNotif, setNewNotif] = useState({ title: '', detail: 'Broadcast to all campus' });
+
+  const adminName = user?.name || "Admin";
+
+  const showToast = (msg) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(''), 3000);
+  };
+
+  const selectedBus = useMemo(() => {
+    return data.buses.find(b => b.id === selectedBusId) || data.buses[3] || data.buses[0];
+  }, [data.buses, selectedBusId]);
+
+  const filteredBuses = useMemo(() => {
+    if (!searchQuery.trim()) return data.buses.slice(0, 6);
+    const q = searchQuery.toLowerCase().trim();
+    return data.buses.filter(b => {
+      const num = String(b.number || '').toLowerCase();
+      const drv = String(b.driver || '').toLowerCase();
+      const rt = String(b.route || '').toLowerCase();
+      const loc = String(b.location || '').toLowerCase();
+      return num.includes(q) || drv.includes(q) || rt.includes(q) || loc.includes(q);
+    });
+  }, [data.buses, searchQuery]);
+
+  const handleAddBus = (e) => {
+    e.preventDefault();
+    if (!newBus.number) return;
+    const item = {
+      id: Date.now(),
+      number: newBus.number,
+      driver: newBus.driver || 'Assigned Driver',
+      route: newBus.route,
+      location: newBus.location,
+      status: newBus.status,
+      time: 'Just now',
+      x: 350,
+      y: 200
+    };
+    setData(prev => ({ ...prev, buses: [item, ...prev.buses] }));
+    setModalType(null);
+    showToast(`Added ${newBus.number} successfully!`);
+    setNewBus({ number: '', driver: '', route: 'Route A', location: 'CDGI Main Gate', status: 'On Time' });
+  };
+
+  const handleAddRoute = (e) => {
+    e.preventDefault();
+    if (!newRoute.name) return;
+    const item = {
+      id: Date.now(),
+      name: newRoute.name,
+      routeName: newRoute.name,
+      start: newRoute.start || 'Campus',
+      origin: newRoute.start || 'Campus',
+      destination: newRoute.destination || 'City',
+      stops: Number(newRoute.stops) || 5,
+      totalStops: Number(newRoute.stops) || 5,
+      performance: 90,
+      status: 'Active'
+    };
+    setData(prev => ({ ...prev, routes: [...prev.routes, item] }));
+    setModalType(null);
+    showToast(`Added ${newRoute.name} successfully!`);
+  };
+
+  const handleSendNotification = (e) => {
+    e.preventDefault();
+    if (!newNotif.title) return;
+    const item = {
+      id: Date.now(),
+      title: newNotif.title,
+      detail: `${newNotif.detail} • Just now`,
+      icon: Bell,
+      color: 'green'
+    };
+    setData(prev => ({ ...prev, recentNotifications: [item, ...prev.recentNotifications] }));
+    setModalType(null);
+    showToast('Campus Notification Broadcasted!');
+  };
+
+  return (
+    <div className="admin-portal-app">
+      {/* 1. LEFT SIDEBAR */}
+      <aside className="admin-sidebar">
+        <div className="sidebar-brand-wrapper">
+          <CampusRideLogo size="normal" showSubtitle={true} />
+        </div>
+
+        <nav className="admin-nav-list">
+          {[
+            { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+            { id: 'tracking', label: 'Live Tracking', icon: MapPin },
+            { id: 'routes', label: 'Routes', icon: RouteIcon },
+            { id: 'buses', label: 'Buses', icon: BusIcon },
+            { id: 'stops', label: 'Stops', icon: MapPin },
+            { id: 'students', label: 'Students', icon: Users },
+            { id: 'notifications', label: 'Notifications', icon: Bell, badge: 3 },
+            { id: 'reports', label: 'Reports', icon: BarChart3 },
+            { id: 'settings', label: 'Settings', icon: SettingsIcon },
+          ].map(({ id, label, icon: Icon, badge }) => (
+            <button
+              key={id}
+              type="button"
+              className={`admin-nav-item ${activeTab === id ? 'active' : ''}`}
+              onClick={() => setActiveTab(id)}
+            >
+              <Icon size={18} />
+              <span>{label}</span>
+              {badge && <span className="nav-red-badge">{badge}</span>}
+            </button>
+          ))}
+        </nav>
+
+        {/* Sidebar Bottom Art */}
+        <div className="admin-sidebar-footer">
+          <div className="footer-sketch-container">
+            <img 
+              src="/assets/cdgi-illustration.png" 
+              alt="Chameli Devi Group of Institutions" 
+              className="footer-building-sketch"
+              onError={(e) => {
+                e.target.style.display = 'none';
+              }}
+            />
+          </div>
+          <strong className="footer-college-title">Chameli Devi Group of Institutions</strong>
+          <span className="footer-subtext">Better Connectivity for a Smarter Campus</span>
+        </div>
+      </aside>
+
+      {/* 2. MAIN ADMIN WORKSPACE */}
+      <div className="admin-main-area">
+        {/* Header Bar */}
+        <header className="admin-topbar">
+          <div className="admin-search-box">
+            <Search size={17} className="search-icon" />
+            <input
+              type="text"
+              placeholder="Search buses, routes, stops, or students..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <div className="topbar-user-section">
+            {onSwitchToStudent && (
+              <button
+                type="button"
+                className="role-switcher-pill-btn"
+                onClick={onSwitchToStudent}
+                title="Switch to Student Dashboard View"
+              >
+                <GraduationCap size={15} />
+                <span>Student View</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="topbar-bell-btn"
+              onClick={() => setActiveTab('notifications')}
+              title="Notifications"
+            >
+              <Bell size={20} />
+              <span className="bell-badge-count">3</span>
+            </button>
+
+            {/* Profile Dropdown */}
+            <div className="user-profile-widget" onClick={() => setProfileOpen(!profileOpen)}>
+              <img
+                src={adminAvatarUrl}
+                alt="Admin"
+                className="user-profile-avatar"
+              />
+              <div className="user-profile-details">
+                <span className="user-profile-name">Admin</span>
+                <span className="user-profile-role">CDGI Admin</span>
+              </div>
+              <ChevronDown size={14} className="profile-chevron" />
+
+              {profileOpen && (
+                <div className="profile-dropdown-menu" onClick={(e) => e.stopPropagation()}>
+                  <div className="profile-dropdown-info">
+                    <strong>CDGI Administrator</strong>
+                    <span>admin@cdgi.edu.in</span>
+                    <small>Fleet & Operations Control</small>
+                  </div>
+                  <hr />
+                  <button type="button" onClick={() => setActiveTab('settings')}>
+                    <SettingsIcon size={15} /> System Settings
+                  </button>
+                  {onSwitchToStudent && (
+                    <button type="button" onClick={onSwitchToStudent}>
+                      <GraduationCap size={15} /> Switch to Student View
+                    </button>
+                  )}
+                  <button type="button" className="menu-logout-btn" onClick={onLogout}>
+                    <LogOut size={15} /> Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Dashboard Content */}
+        <main className="admin-dashboard-body">
+          {toastMessage && (
+            <div className="admin-toast-banner">
+              <CheckCircle2 size={16} />
+              <span>{toastMessage}</span>
+            </div>
+          )}
+
+          {activeTab === 'dashboard' && (
+            <>
+              {/* Welcome Header */}
+              <div className="admin-welcome-row">
+                <div className="welcome-left">
+                  <h2>👋 Welcome Back, {adminName}!</h2>
+                  <p>Here's what's happening with CampusRide today.</p>
+                </div>
+                <div className="admin-date-badge">
+                  <Clock size={14} />
+                  <span>12 Oct 2026, Mon, 10:24 AM</span>
+                </div>
+              </div>
+
+              {/* 4 KPI Cards */}
+              <div className="admin-kpi-row">
+                {/* 1. Total Buses */}
+                <div className="admin-kpi-card kpi-mint">
+                  <div className="kpi-top">
+                    <div className="kpi-icon-box mint-box">
+                      <BusIcon size={22} color="#005A50" />
+                    </div>
+                    <span className="kpi-label">Total Buses</span>
+                  </div>
+                  <h3 className="kpi-number">{data.buses.length}</h3>
+                  <div className="kpi-subtext">
+                    <span className="active-dot green" /> {data.buses.filter(b => b.status === 'On Time').length} Active <span className="sep">|</span> {data.buses.filter(b => b.status !== 'On Time').length} In Maintenance
+                  </div>
+                </div>
+
+                {/* 2. Total Routes */}
+                <div className="admin-kpi-card kpi-sky">
+                  <div className="kpi-top">
+                    <div className="kpi-icon-box sky-box">
+                      <RouteIcon size={22} color="#0284c7" />
+                    </div>
+                    <span className="kpi-label">Total Routes</span>
+                  </div>
+                  <h3 className="kpi-number">{data.routes.length}</h3>
+                  <div className="kpi-subtext">
+                    <span className="active-dot blue" /> {data.routes.length - 1} Active <span className="sep">|</span> 1 Planned
+                  </div>
+                </div>
+
+                {/* 3. Total Stops */}
+                <div className="admin-kpi-card kpi-peach">
+                  <div className="kpi-top">
+                    <div className="kpi-icon-box peach-box">
+                      <MapPin size={22} color="#ea580c" />
+                    </div>
+                    <span className="kpi-label">Total Stops</span>
+                  </div>
+                  <h3 className="kpi-number">{CDGI_TRANSIT_STATS.totalStops}</h3>
+                  <div className="kpi-subtext">
+                    <span className="active-dot orange" /> {CDGI_TRANSIT_STATS.totalStops - 12} Active <span className="sep">|</span> 12 Inactive
+                  </div>
+                </div>
+
+                {/* 4. Registered Students */}
+                <div className="admin-kpi-card kpi-purple">
+                  <div className="kpi-top">
+                    <div className="kpi-icon-box purple-box">
+                      <Users size={22} color="#7c3aed" />
+                    </div>
+                    <span className="kpi-label">Registered Students</span>
+                  </div>
+                  <h3 className="kpi-number">2,480</h3>
+                  <div className="kpi-subtext growth">
+                    <span>+12% from last month ↗</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Middle Section: Live Bus Tracking Map (Left 65%) + Live Activity & Route Performance (Right 35%) */}
+              <div className="admin-middle-grid">
+                {/* Left: Map */}
+                <div className="admin-map-card panel-white-card">
+                  <div className="panel-header-row">
+                    <div className="panel-simple-title">
+                      <MapPin size={17} color="#005A50" />
+                      <h4>Live Bus Tracking</h4>
+                    </div>
+                    <div className="map-status-legend-pills">
+                      <span className="status-pill-entry"><i className="dot green" /> On Time</span>
+                      <span className="status-pill-entry"><i className="dot yellow" /> Delayed</span>
+                      <span className="status-pill-entry"><i className="dot red" /> Offline</span>
+                    </div>
+                  </div>
+
+                  {/* Live Interactive Leaflet Map */}
+                  <LiveLeafletMap height="410px" />
+                </div>
+
+                {/* Right: Live Activity + Route Performance */}
+                <div className="admin-middle-right">
+                  {/* Card 1: Live Activity */}
+                  <div className="panel-white-card activity-card">
+                    <div className="panel-header-row">
+                      <div className="panel-simple-title">
+                        <Bell size={16} color="#005A50" />
+                        <h4>Live Activity</h4>
+                      </div>
+                      <button 
+                        type="button" 
+                        className="panel-view-all-link"
+                        onClick={() => setActiveTab('tracking')}
+                      >
+                        View All
+                      </button>
+                    </div>
+
+                    <div className="admin-activity-list">
+                      {data.activities.map((act) => (
+                        <div key={act.id} className="admin-activity-item">
+                          <div className={`act-icon-box ${act.color}`}>
+                            {act.type === 'bus' && <BusIcon size={14} />}
+                            {act.type === 'alert' && <AlertTriangle size={14} />}
+                            {act.type === 'student' && <User size={14} />}
+                          </div>
+                          <div className="act-details">
+                            <strong>{act.title}</strong>
+                            <p>{act.detail}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Route Performance */}
+                  <div className="panel-white-card performance-card">
+                    <div className="panel-header-row">
+                      <div className="panel-simple-title">
+                        <BarChart3 size={16} color="#005A50" />
+                        <h4>Route Performance</h4>
+                      </div>
+                      <span className="perf-dropdown-tag">Last 7 Days ▾</span>
+                    </div>
+
+                    <div className="route-perf-bars">
+                      {data.routes.slice(0, 4).map((route, i) => {
+                        const rName = route.routeName || route.name || `Route ${i + 1}`;
+                        const rStart = route.origin || route.start || 'Indore';
+                        const rDest = route.destination || 'CDGI';
+                        const rPerf = route.performance || (95 - (i * 4));
+                        return (
+                          <div key={route.id || i} className="perf-bar-entry">
+                            <div className="perf-bar-label-row">
+                              <span className="route-label-name">
+                                {rName} <small>({rStart} → {rDest})</small>
+                              </span>
+                              <strong className="route-label-percent">{rPerf}%</strong>
+                            </div>
+                            <div className="perf-bar-track">
+                              <div 
+                                className={`perf-bar-fill bar-${i}`}
+                                style={{ width: `${rPerf}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom Section: Recent Buses Table (55%) + Quick Actions (25%) + Recent Notifications (20%) */}
+              <div className="admin-bottom-grid">
+                {/* 1. Recent Buses Table */}
+                <div className="panel-white-card bottom-buses-table-card">
+                  <div className="panel-header-row">
+                    <div className="panel-simple-title">
+                      <BusIcon size={16} color="#005A50" />
+                      <h4>Recent Buses</h4>
+                    </div>
+                    <button 
+                      type="button" 
+                      className="panel-view-all-link"
+                      onClick={() => setActiveTab('buses')}
+                    >
+                      View All
+                    </button>
+                  </div>
+
+                  <div className="table-responsive">
+                    <table className="admin-recent-table">
+                      <thead>
+                        <tr>
+                          <th>Bus No.</th>
+                          <th>Route</th>
+                          <th>Current Location</th>
+                          <th>Status</th>
+                          <th>Last Updated</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredBuses.map((b) => (
+                          <tr key={b.id}>
+                            <td><strong>{b.number}</strong></td>
+                            <td>{b.route}</td>
+                            <td>{b.location}</td>
+                            <td>
+                              <span className={`status-tag ${b.status === 'On Time' ? 'tag-green' : b.status === 'Delayed' ? 'tag-yellow' : 'tag-gray'}`}>
+                                {b.status}
+                              </span>
+                            </td>
+                            <td>{b.time}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 2. Quick Actions */}
+                <div className="panel-white-card bottom-quick-actions-card">
+                  <div className="panel-header-row">
+                    <div className="panel-simple-title">
+                      <Zap size={16} color="#005A50" />
+                      <h4>Quick Actions</h4>
+                    </div>
+                  </div>
+
+                  <div className="admin-quick-2x2">
+                    <button 
+                      type="button" 
+                      className="admin-qa-btn qa-mint"
+                      onClick={() => setModalType('bus')}
+                    >
+                      <BusIcon size={20} />
+                      <span>Add New Bus</span>
+                    </button>
+
+                    <button 
+                      type="button" 
+                      className="admin-qa-btn qa-sky"
+                      onClick={() => setModalType('route')}
+                    >
+                      <RouteIcon size={20} />
+                      <span>Add Route</span>
+                    </button>
+
+                    <button 
+                      type="button" 
+                      className="admin-qa-btn qa-purple"
+                      onClick={() => setModalType('stop')}
+                    >
+                      <MapPin size={20} />
+                      <span>Add Stop</span>
+                    </button>
+
+                    <button 
+                      type="button" 
+                      className="admin-qa-btn qa-peach"
+                      onClick={() => setModalType('notification')}
+                    >
+                      <Bell size={20} />
+                      <span>Send Notification</span>
+                    </button>
+                  </div>
+
+                  {/* Keep Students Connected Promo Card */}
+                  <div className="admin-connected-promo">
+                    <div className="promo-text-side">
+                      <strong>Keep Students Connected</strong>
+                      <p>Track • Notify • Ensure Safety</p>
+                    </div>
+                    <div className="promo-bus-art">🚌</div>
+                  </div>
+                </div>
+
+                {/* 3. Recent Notifications */}
+                <div className="panel-white-card bottom-notifications-card">
+                  <div className="panel-header-row">
+                    <div className="panel-simple-title">
+                      <Bell size={16} color="#005A50" />
+                      <h4>Recent Notifications</h4>
+                    </div>
+                    <button 
+                      type="button" 
+                      className="panel-view-all-link"
+                      onClick={() => setActiveTab('notifications')}
+                    >
+                      View All
+                    </button>
+                  </div>
+
+                  <div className="admin-notif-column">
+                    {data.recentNotifications.map((notif) => {
+                      const Icon = notif.icon;
+                      return (
+                        <div key={notif.id} className="admin-notif-entry">
+                          <div className={`notif-icon-box ${notif.color}`}>
+                            <Icon size={14} />
+                          </div>
+                          <div className="notif-entry-text">
+                            <strong>{notif.title}</strong>
+                            <p>{notif.detail}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Subpage: Buses Tab */}
+          {activeTab === 'buses' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <h2>🚌 Fleet & Vehicle Management</h2>
+                <button type="button" className="btn-primary-admin" onClick={() => setModalType('bus')}>
+                  <Plus size={16} /> Add Bus
+                </button>
+              </div>
+
+              <div className="panel-white-card">
+                <table className="admin-recent-table">
+                  <thead>
+                    <tr>
+                      <th>Bus Number</th>
+                      <th>Driver</th>
+                      <th>Assigned Route</th>
+                      <th>Location</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.buses.map((b) => (
+                      <tr key={b.id}>
+                        <td><strong>{b.number}</strong></td>
+                        <td>{b.driver}</td>
+                        <td>{b.route}</td>
+                        <td>{b.location}</td>
+                        <td>
+                          <span className={`status-tag ${b.status === 'On Time' ? 'tag-green' : b.status === 'Delayed' ? 'tag-yellow' : 'tag-gray'}`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td>
+                          <button 
+                            type="button" 
+                            style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}
+                            onClick={() => {
+                              setData(prev => ({ ...prev, buses: prev.buses.filter(x => x.id !== b.id) }));
+                              showToast(`Removed ${b.number}`);
+                            }}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Live Tracking Tab */}
+          {activeTab === 'tracking' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <div>
+                  <h2>📍 Live Campus Fleet Tracking</h2>
+                  <p style={{ color: '#64748b', fontSize: '13px', margin: '4px 0 0' }}>
+                    Real-time GPS monitor across {data.buses.length} active CDGI transit buses
+                  </p>
+                </div>
+                <button type="button" className="btn-primary-admin" onClick={() => setActiveTab('dashboard')}>
+                  ← Back to Dashboard
+                </button>
+              </div>
+
+              <div className="panel-white-card" style={{ marginBottom: '20px', padding: '16px' }}>
+                <LiveLeafletMap height="500px" />
+              </div>
+
+              <div className="panel-white-card">
+                <h4 style={{ margin: '0 0 14px', fontSize: '15px' }}>Fleet Telemetry Status</h4>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '14px' }}>
+                  {data.buses.map((b) => (
+                    <div key={b.id} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px', background: '#fafbfc' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <strong style={{ color: '#005A50', fontSize: '15px' }}>{b.number}</strong>
+                        <span className={`status-tag ${b.status === 'On Time' ? 'tag-green' : 'tag-yellow'}`}>{b.status}</span>
+                      </div>
+                      <p style={{ margin: '4px 0', fontSize: '13px', color: '#1e293b' }}><strong>Driver:</strong> {b.driver}</p>
+                      <p style={{ margin: '4px 0', fontSize: '12px', color: '#64748b' }}><strong>Route:</strong> {b.route}</p>
+                      <p style={{ margin: '4px 0', fontSize: '12px', color: '#64748b' }}><strong>Current Location:</strong> {b.location}</p>
+                      <p style={{ margin: '4px 0', fontSize: '11px', color: '#94a3b8' }}>Arrival: {b.time || '08:45 AM'}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Routes Tab */}
+          {activeTab === 'routes' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <div>
+                  <h2>🔀 Campus Transit Routes ({data.routes.length} Active Routes)</h2>
+                  <p style={{ color: '#64748b', fontSize: '13px', margin: '4px 0 0' }}>
+                    Connected to Official CDGI Indore Bus Transit Timetable
+                  </p>
+                </div>
+                <button type="button" className="btn-primary-admin" onClick={() => setModalType('route')}>
+                  <Plus size={16} /> Add Route
+                </button>
+              </div>
+
+              <div className="panel-white-card">
+                <table className="admin-recent-table">
+                  <thead>
+                    <tr>
+                      <th>Route Name</th>
+                      <th>Starting Point</th>
+                      <th>Destination</th>
+                      <th>Total Stops</th>
+                      <th>Performance</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.routes.map((r, i) => {
+                      const rName = r.routeName || r.name || `Route ${i + 1}`;
+                      const rStart = r.origin || r.start || 'Start';
+                      const rDest = r.destination || 'CDGI';
+                      const rStopsCount = Array.isArray(r.stops) ? r.stops.length : (r.totalStops || r.stops || 0);
+                      const rPerf = r.performance || (94 - ((i * 3) % 15));
+                      return (
+                        <tr key={r.id || i}>
+                          <td><strong>{rName}</strong></td>
+                          <td>{rStart}</td>
+                          <td>{rDest}</td>
+                          <td>{rStopsCount} stops</td>
+                          <td>{rPerf}% on-time</td>
+                          <td><span className="status-tag tag-green">{r.status || 'Active'}</span></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Stops Tab */}
+          {activeTab === 'stops' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <div>
+                  <h2>📍 Transit Stops Database ({CDGI_ALL_STOPS.length} Official Stops)</h2>
+                  <p style={{ color: '#64748b', fontSize: '13px', margin: '4px 0 0' }}>
+                    Full pickup and drop-off coverage across Indore, Mhow, Dewas, Sanawad, Pithampur & Dhar
+                  </p>
+                </div>
+              </div>
+
+              <div className="panel-white-card">
+                <table className="admin-recent-table">
+                  <thead>
+                    <tr>
+                      <th>Stop #</th>
+                      <th>Stop Location / Landmark</th>
+                      <th>Assigned Route</th>
+                      <th>Assigned Bus</th>
+                      <th>Driver Name</th>
+                      <th>Morning Pickup</th>
+                      <th>Evening Dropoff</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {CDGI_ALL_STOPS.slice(0, 50).map((st, idx) => (
+                      <tr key={st.id || idx}>
+                        <td><strong>#{idx + 1}</strong></td>
+                        <td><span style={{ fontWeight: 600, color: '#0f172a' }}>{st.stopName}</span></td>
+                        <td><span className="status-tag tag-blue">{st.routeName}</span></td>
+                        <td><strong>{st.busNumber}</strong></td>
+                        <td>{st.driverName}</td>
+                        <td style={{ color: '#005A50', fontWeight: 600 }}>{st.morningPickup}</td>
+                        <td style={{ color: '#f26a21', fontWeight: 600 }}>{st.eveningDropoff}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Reports Tab */}
+          {activeTab === 'reports' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <div>
+                  <h2>📊 Fleet Analytics & Operations Report</h2>
+                  <p style={{ color: '#64748b', fontSize: '13px', margin: '4px 0 0' }}>
+                    Transit performance metrics and ridership analytics for CDGI Campus
+                  </p>
+                </div>
+                <button type="button" className="btn-primary-admin" onClick={() => window.print()}>
+                  <FileDown size={16} /> Export Report
+                </button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+                <div className="panel-white-card" style={{ padding: '16px' }}>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>Total Active Routes</span>
+                  <h3 style={{ fontSize: '28px', color: '#005A50', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalRoutes}</h3>
+                  <small style={{ color: '#059669' }}>100% Operational</small>
+                </div>
+                <div className="panel-white-card" style={{ padding: '16px' }}>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>Total Transit Stops</span>
+                  <h3 style={{ fontSize: '28px', color: '#0284c7', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalStops}</h3>
+                  <small style={{ color: '#64748b' }}>Covering entire Indore Metro</small>
+                </div>
+                <div className="panel-white-card" style={{ padding: '16px' }}>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>Fleet Capacity</span>
+                  <h3 style={{ fontSize: '28px', color: '#f59e0b', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalCapacity}</h3>
+                  <small style={{ color: '#64748b' }}>Seats per shift</small>
+                </div>
+                <div className="panel-white-card" style={{ padding: '16px' }}>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>Avg On-Time Rate</span>
+                  <h3 style={{ fontSize: '28px', color: '#10b981', margin: '8px 0 4px' }}>96.4%</h3>
+                  <small style={{ color: '#059669' }}>+2.1% from last month</small>
+                </div>
+              </div>
+
+              <div className="panel-white-card">
+                <h4 style={{ margin: '0 0 16px', fontSize: '15px' }}>Route Reliability Matrix</h4>
+                <table className="admin-recent-table">
+                  <thead>
+                    <tr>
+                      <th>Route</th>
+                      <th>Starting Origin</th>
+                      <th>Stops</th>
+                      <th>Punctuality Rate</th>
+                      <th>Avg Ridership</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.routes.slice(0, 10).map((r, i) => (
+                      <tr key={r.id || i}>
+                        <td><strong>{r.routeName || r.name}</strong></td>
+                        <td>{r.origin || r.start}</td>
+                        <td>{Array.isArray(r.stops) ? r.stops.length : (r.totalStops || r.stops || 0)}</td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ width: '80px', height: '6px', background: '#e2e8f0', borderRadius: '3px' }}>
+                              <div style={{ width: `${92 + (i % 6)}%`, height: '100%', background: '#005A50', borderRadius: '3px' }} />
+                            </div>
+                            <span>{92 + (i % 6)}%</span>
+                          </div>
+                        </td>
+                        <td>{38 + (i % 5)} / 42 seats</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Notifications Tab */}
+          {activeTab === 'notifications' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <h2>🔔 Broadcast Announcements</h2>
+                <button type="button" className="btn-primary-admin" onClick={() => setModalType('notification')}>
+                  <Plus size={16} /> New Broadcast
+                </button>
+              </div>
+
+              <div className="panel-white-card">
+                {data.recentNotifications.map((n) => (
+                  <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 0', borderBottom: '1px solid #f1f5f9' }}>
+                    <div className={`notif-icon-box ${n.color}`} style={{ width: '32px', height: '32px' }}>
+                      <n.icon size={16} />
+                    </div>
+                    <div>
+                      <strong style={{ fontSize: '13.5px' }}>{n.title}</strong>
+                      <p style={{ fontSize: '12px', color: '#64748b' }}>{n.detail}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Students Tab */}
+          {activeTab === 'students' && (
+            <div className="subpage-panel">
+              <div className="subpage-header">
+                <h2>👥 Registered Students (Transit Passes)</h2>
+              </div>
+              <div className="panel-white-card">
+                <table className="admin-recent-table">
+                  <thead>
+                    <tr>
+                      <th>Student ID</th>
+                      <th>Full Name</th>
+                      <th>Department / Year</th>
+                      <th>Assigned Bus</th>
+                      <th>Pass Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.students.map((s) => (
+                      <tr key={s.id}>
+                        <td><strong>{s.studentId}</strong></td>
+                        <td>{s.name}</td>
+                        <td>{s.department}</td>
+                        <td>{s.bus}</td>
+                        <td><span className="status-tag tag-green">Verified</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Subpage: Settings Tab */}
+          {activeTab === 'settings' && (
+            <UnifiedSettings
+              user={user}
+              onLogout={onLogout}
+              onBack={() => setActiveTab('dashboard')}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modal: Add Bus */}
+      {modalType === 'bus' && (
+        <div className="admin-modal-backdrop" onClick={() => setModalType(null)}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Add New Bus</h3>
+            <form onSubmit={handleAddBus}>
+              <div className="modal-input-field">
+                <label>Bus Number (e.g. Bus #9)</label>
+                <input 
+                  type="text" 
+                  value={newBus.number} 
+                  onChange={(e) => setNewBus({ ...newBus, number: e.target.value })} 
+                  placeholder="Bus #9" 
+                  required 
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Driver Name</label>
+                <input 
+                  type="text" 
+                  value={newBus.driver} 
+                  onChange={(e) => setNewBus({ ...newBus, driver: e.target.value })} 
+                  placeholder="Driver Name" 
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Assigned Route</label>
+                <select 
+                  value={newBus.route} 
+                  onChange={(e) => setNewBus({ ...newBus, route: e.target.value })}
+                >
+                  <option value="Route A">Route A (City → CDGI Main Gate)</option>
+                  <option value="Route B">Route B (Hostels → Academic Block)</option>
+                  <option value="Route C">Route C (Boarding → CDGI)</option>
+                  <option value="Route D">Route D (Main Gate → Hostels)</option>
+                </select>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
+                <button type="submit" className="btn-submit">Add Bus</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Add Route */}
+      {modalType === 'route' && (
+        <div className="admin-modal-backdrop" onClick={() => setModalType(null)}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Add New Route</h3>
+            <form onSubmit={handleAddRoute}>
+              <div className="modal-input-field">
+                <label>Route Name (e.g. Route F)</label>
+                <input 
+                  type="text" 
+                  value={newRoute.name} 
+                  onChange={(e) => setNewRoute({ ...newRoute, name: e.target.value })} 
+                  placeholder="Route F" 
+                  required 
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Start Point</label>
+                <input 
+                  type="text" 
+                  value={newRoute.start} 
+                  onChange={(e) => setNewRoute({ ...newRoute, start: e.target.value })} 
+                  placeholder="e.g. Rajwada" 
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Destination</label>
+                <input 
+                  type="text" 
+                  value={newRoute.destination} 
+                  onChange={(e) => setNewRoute({ ...newRoute, destination: e.target.value })} 
+                  placeholder="CDGI Main Gate" 
+                />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
+                <button type="submit" className="btn-submit">Add Route</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Send Notification */}
+      {modalType === 'notification' && (
+        <div className="admin-modal-backdrop" onClick={() => setModalType(null)}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Send Campus Transit Alert</h3>
+            <form onSubmit={handleSendNotification}>
+              <div className="modal-input-field">
+                <label>Alert Title</label>
+                <input 
+                  type="text" 
+                  value={newNotif.title} 
+                  onChange={(e) => setNewNotif({ ...newNotif, title: e.target.value })} 
+                  placeholder="e.g. Route B Slight Delay due to Khandwa Rd Traffic" 
+                  required 
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Audience / Target</label>
+                <select 
+                  value={newNotif.detail} 
+                  onChange={(e) => setNewNotif({ ...newNotif, detail: e.target.value })}
+                >
+                  <option value="Broadcast to all Students">All Students</option>
+                  <option value="Broadcast to Drivers">All Drivers</option>
+                  <option value="General Campus Alert">General Campus</option>
+                </select>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
+                <button type="submit" className="btn-submit">Broadcast Alert</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
