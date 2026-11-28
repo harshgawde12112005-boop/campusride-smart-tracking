@@ -1,7 +1,10 @@
-
+* {
+  box-sizing: border-box;
+}
 
 .simple-login-page {
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   display: flex;
   align-items: center;
@@ -10,6 +13,8 @@
   padding: 24px;
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
 }
+
+/* Main Container */
 
 .login-card-container {
   display: grid;
@@ -20,15 +25,18 @@
   background: #ffffff;
   border-radius: 24px;
   overflow: hidden;
-  box-shadow: 0 16px 48px -12px rgba(0, 90, 80, 0.12), 0 4px 16px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 16px 48px -12px rgba(0, 90, 80, 0.12),
+              0 4px 16px rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(0, 90, 80, 0.08);
 }
 
-/* Left Visual Panel */
+/* LEFT CAMPUS IMAGE */
+
 .login-visual-panel {
   position: relative;
   background: #005A50;
   overflow: hidden;
+  min-height: 560px;
 }
 
 .visual-campus-img {
@@ -41,7 +49,11 @@
 .visual-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0, 45, 40, 0.2) 0%, rgba(0, 45, 40, 0.85) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(0, 45, 40, 0.2) 0%,
+    rgba(0, 45, 40, 0.85) 100%
+  );
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -72,11 +84,13 @@
   font-size: 13px;
   color: #e2e8f0;
   margin: 0;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
-/* Right Form Panel */
+/* RIGHT FORM PANEL */
+
 .login-form-panel {
+  min-width: 0;
   padding: 40px 44px;
   display: flex;
   flex-direction: column;
@@ -98,9 +112,11 @@
   font-size: 13px;
   color: #64748b;
   margin: 0 0 20px;
+  line-height: 1.6;
 }
 
-/* Role Segmented Switcher */
+/* ROLE SELECTOR */
+
 .role-segmented-control {
   display: flex;
   background: #F1F5F9;
@@ -112,11 +128,12 @@
 
 .role-tab {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 10px 8px;
   border-radius: 9px;
   border: none;
   background: transparent;
@@ -137,11 +154,16 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
-/* Input Fields */
+/* FORM */
+
 .simple-auth-form {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.input-group {
+  width: 100%;
 }
 
 .input-group label {
@@ -156,6 +178,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
   background: #F8FAFC;
   border: 1.5px solid #E2E8F0;
   border-radius: 10px;
@@ -170,12 +194,14 @@
 
 .field-icon {
   color: #94a3b8;
+  flex-shrink: 0;
 }
 
 .input-field-wrap input {
   border: none;
   background: transparent;
   width: 100%;
+  min-width: 0;
   outline: none;
   font-size: 13.5px;
   color: #0f172a;
@@ -187,17 +213,22 @@
   color: #94a3b8;
   cursor: pointer;
   display: flex;
-  padding: 0;
+  padding: 4px;
+  flex-shrink: 0;
 }
 
 .eye-toggle-btn:hover {
   color: #005A50;
 }
 
+/* FORM OPTIONS */
+
 .form-options-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
   font-size: 12px;
   color: #64748b;
 }
@@ -214,11 +245,14 @@
   color: #005A50;
 }
 
+/* SIGN IN BUTTON */
+
 .btn-signin-primary {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  width: 100%;
   background: #005A50;
   color: #ffffff;
   border: none;
@@ -237,7 +271,8 @@
   transform: translateY(-1px);
 }
 
-/* Quick 1-Click Demo Buttons */
+/* DEMO LOGIN */
+
 .quick-demo-login-box {
   margin-top: 24px;
   padding-top: 18px;
@@ -256,12 +291,14 @@
 
 .demo-btn-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .demo-pill {
-  flex: 1;
-  padding: 8px 10px;
+  flex: 1 1 100px;
+  min-width: 0;
+  padding: 9px 8px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
   background: #fafbfc;
@@ -291,14 +328,147 @@
   border-color: #fed7aa;
 }
 
+/* =========================================
+   TABLET RESPONSIVE - 820px
+========================================= */
+
 @media (max-width: 820px) {
+  .simple-login-page {
+    padding: 20px;
+  }
+
   .login-card-container {
     grid-template-columns: 1fr;
+    width: 520px;
+    min-height: auto;
   }
+
   .login-visual-panel {
-    display: none;
+    min-height: 220px;
+    height: 220px;
   }
+
   .login-form-panel {
-    padding: 32px 24px;
+    padding: 32px;
+  }
+}
+
+/* =========================================
+   MOBILE RESPONSIVE - 576px
+========================================= */
+
+@media (max-width: 576px) {
+  .simple-login-page {
+    padding: 16px;
+    align-items: flex-start;
+  }
+
+  .login-card-container {
+    width: 100%;
+    border-radius: 18px;
+  }
+
+  .login-visual-panel {
+    min-height: 160px;
+    height: 160px;
+  }
+
+  .visual-overlay {
+    padding: 16px 20px;
+  }
+
+  .visual-tag {
+    font-size: 10px;
+    margin-bottom: 8px;
+  }
+
+  .visual-overlay h3 {
+    font-size: 17px;
+  }
+
+  .visual-overlay p {
+    font-size: 11px;
+  }
+
+  .login-form-panel {
+    padding: 26px 20px;
+  }
+
+  .form-intro h2 {
+    font-size: 22px;
+  }
+
+  .form-intro p {
+    font-size: 12px;
+  }
+
+  .role-segmented-control {
+    gap: 3px;
+  }
+
+  .role-tab {
+    padding: 9px 4px;
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  .role-tab svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .input-field-wrap {
+    padding: 11px 12px;
+  }
+
+  .form-options-row {
+    font-size: 11px;
+  }
+
+  .demo-btn-row {
+    flex-direction: column;
+  }
+
+  .demo-pill {
+    width: 100%;
+    flex: 1 1 auto;
+    padding: 11px;
+    font-size: 12px;
+  }
+}
+
+/* =========================================
+   SMALL MOBILE - 375px
+========================================= */
+
+@media (max-width: 375px) {
+  .simple-login-page {
+    padding: 10px;
+  }
+
+  .login-form-panel {
+    padding: 22px 14px;
+  }
+
+  .role-tab {
+    font-size: 9px;
+    padding: 9px 2px;
+  }
+
+  .role-tab svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .form-intro h2 {
+    font-size: 20px;
+  }
+
+  .input-field-wrap input {
+    font-size: 12px;
+  }
+
+  .form-options-row {
+    font-size: 10px;
   }
 }
