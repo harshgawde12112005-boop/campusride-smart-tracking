@@ -20,3 +20,15 @@ Build for production:
 ```bash
 npm run build
 ```
+
+## Machine Learning ETA Service
+
+Place `cdgi_bus_eta_delay_training_dataset.csv` in `ml_service/data/`, then run these commands from the repository root:
+
+```bash
+python -m pip install -r ml_service/requirements.txt
+python ml_service/train.py
+python -m uvicorn ml_service.app:app --reload
+```
+
+The API is available at `http://127.0.0.1:8000`. Check `GET /health` or send a prediction request to `POST /predict`. Training saves the models, encoded feature columns, and categorical levels used for consistent inference in `ml_service/models/`.
