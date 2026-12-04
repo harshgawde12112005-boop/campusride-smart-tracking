@@ -1,0 +1,8 @@
+
+CREATE DATABASE IF NOT EXISTS campusride_db;
+
+USE campusride_db;
+
+SELECT DATABASE();
+
+SHOW TABLES;
