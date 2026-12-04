@@ -32,7 +32,7 @@ import './DriverDashboard.css';
 
 const driverAvatarUrl = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80";
 
-export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToAdmin }) {
+export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStudent, onSwitchToAdmin }) {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [currentStopIndex, setCurrentStopIndex] = useState(3); // Aerodrum Thana
@@ -44,6 +44,22 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
   const [delayMinutes, setDelayMinutes] = useState('5');
   const [delayReason, setDelayReason] = useState('Traffic Congestion');
   const [sosActive, setSosActive] = useState(false);
+  const [alerts, setAlerts] = useState([
+    {
+      id: 1,
+      title: 'Route 1 Morning Transit Operational',
+      detail: 'All 10 stops active. Follow standard pickup schedule.',
+      borderColor: '#005A50',
+      bgColor: '#f8fafc'
+    },
+    {
+      id: 2,
+      title: 'Advisory: Khandwa Road Construction',
+      detail: 'Expect minor 5-minute delays near Tejaji Nagar intersection.',
+      borderColor: '#F26A21',
+      bgColor: '#fff7ed'
+    }
+  ]);
 
   // Active route from official database
   const activeRoute = useMemo(() => {
@@ -71,14 +87,47 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
     }
   };
 
+  const filteredStops = useMemo(() => {
+    const stops = activeRoute.stops || [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return stops;
+    return stops.filter(
+      (st) =>
+        String(st.name || '').toLowerCase().includes(q) ||
+        String(st.morningPickup || '').toLowerCase().includes(q) ||
+        String(st.eveningDropoff || '').toLowerCase().includes(q) ||
+        String(st.stopNumber || '').includes(q)
+    );
+  }, [activeRoute, searchQuery]);
+
   const handleSendDelay = (e) => {
     e.preventDefault();
     setDelayModalOpen(false);
+    setAlerts((prev) => [
+      {
+        id: Date.now(),
+        title: `${activeRoute.routeName}: ${delayMinutes} mins Delay Broadcasted`,
+        detail: `Reason: ${delayReason} • Sent to all route passengers`,
+        borderColor: '#F26A21',
+        bgColor: '#fff7ed'
+      },
+      ...prev
+    ]);
     showToast(`Broadcasted ${delayMinutes} mins delay alert to all passengers.`);
   };
 
   const handleTriggerSos = () => {
     setSosActive(true);
+    setAlerts((prev) => [
+      {
+        id: Date.now(),
+        title: `EMERGENCY SOS SENT (${busNumber})`,
+        detail: 'Campus Security & Transport Desk (+91 731 4243600) alerted with live GPS.',
+        borderColor: '#dc2626',
+        bgColor: '#fef2f2'
+      },
+      ...prev
+    ]);
     showToast('EMERGENCY SOS SENT to CDGI Transport Desk (+91 731 4243600)');
   };
 
@@ -99,7 +148,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
             { id: 'dashboard', label: 'Trip Dashboard', icon: LayoutDashboard },
             { id: 'stops', label: 'Route & Stops', icon: RouteIcon },
             { id: 'inspection', label: 'Bus Health & Fuel', icon: Gauge },
-            { id: 'alerts', label: 'Dispatch Alerts', icon: Bell, badge: 2 },
+            { id: 'alerts', label: 'Dispatch Alerts', icon: Bell, badge: alerts.length },
             { id: 'settings', label: 'Driver Profile', icon: ShieldCheck }
           ].map(({ id, label, icon: Icon, badge }) => (
             <button
@@ -185,7 +234,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
               title="Notifications"
             >
               <Bell size={20} />
-              <span className="bell-badge-count">2</span>
+              <span className="bell-badge-count">{alerts.length}</span>
             </button>
 
             {/* Driver Profile Dropdown */}
@@ -413,10 +462,11 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     </div>
 
                     <div className="driver-stops-scroll-list">
-                      {activeRoute.stops.map((st, i) => {
-                        const isPassed = i < currentStopIndex;
-                        const isCurrent = i === currentStopIndex;
-                        const isUpcoming = i > currentStopIndex;
+                      {filteredStops.map((st, i) => {
+                        const actualIndex = (activeRoute.stops || []).findIndex((x) => x.stopNumber === st.stopNumber);
+                        const idx = actualIndex >= 0 ? actualIndex : i;
+                        const isPassed = idx < currentStopIndex;
+                        const isCurrent = idx === currentStopIndex;
 
                         return (
                           <div 
@@ -427,7 +477,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                               <div className="stop-marker-dot">
                                 {isPassed ? '✓' : st.stopNumber}
                               </div>
-                              {i < activeRoute.stops.length - 1 && <div className="stop-timeline-line" />}
+                              {i < filteredStops.length - 1 && <div className="stop-timeline-line" />}
                             </div>
 
                             <div className="stop-info-body">
@@ -525,23 +575,26 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     </tr>
                   </thead>
                   <tbody>
-                    {activeRoute.stops.map((st, i) => (
+                    {filteredStops.map((st, i) => {
+                      const actualIndex = (activeRoute.stops || []).findIndex((x) => x.stopNumber === st.stopNumber);
+                      const idx = actualIndex >= 0 ? actualIndex : i;
+                      return (
                       <tr key={st.stopNumber}>
                         <td><strong>#{st.stopNumber}</strong></td>
                         <td><strong>{st.name}</strong></td>
                         <td style={{ color: '#005A50', fontWeight: 700 }}>{st.morningPickup}</td>
                         <td style={{ color: '#F26A21', fontWeight: 700 }}>{st.eveningDropoff}</td>
                         <td>
-                          {i < currentStopIndex ? (
+                          {idx < currentStopIndex ? (
                             <span className="status-pill pill-green">Passed</span>
-                          ) : i === currentStopIndex ? (
+                          ) : idx === currentStopIndex ? (
                             <span className="status-pill pill-orange">Active Stop</span>
                           ) : (
                             <span className="status-pill" style={{ background: '#f1f5f9', color: '#64748b' }}>Scheduled</span>
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -611,14 +664,20 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
               </div>
               <div className="panel-white-card">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  <div style={{ padding: '14px', borderLeft: '4px solid #005A50', background: '#f8fafc', borderRadius: '4px' }}>
-                    <strong>Route 1 Morning Transit Operational</strong>
-                    <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>All 10 stops active. Follow standard pickup schedule.</p>
-                  </div>
-                  <div style={{ padding: '14px', borderLeft: '4px solid #F26A21', background: '#fff7ed', borderRadius: '4px' }}>
-                    <strong>Advisory: Khandwa Road Construction</strong>
-                    <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>Expect minor 5-minute delays near Tejaji Nagar intersection.</p>
-                  </div>
+                  {alerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      style={{
+                        padding: '14px',
+                        borderLeft: `4px solid ${alert.borderColor}`,
+                        background: alert.bgColor,
+                        borderRadius: '4px'
+                      }}
+                    >
+                      <strong>{alert.title}</strong>
+                      <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>{alert.detail}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -629,6 +688,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
             <UnifiedSettings
               user={user}
               onLogout={onLogout}
+              onUpdateUser={onUpdateUser}
               onBack={() => setActiveTab('dashboard')}
             />
           )}

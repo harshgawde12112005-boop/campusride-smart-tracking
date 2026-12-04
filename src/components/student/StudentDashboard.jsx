@@ -288,16 +288,73 @@ function RealisticCampusMap({ buses, selectedBus, zoom, setZoom }) {
   );
 }
 
-export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
+export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitchToAdmin }) {
   const [page, setPage] = useState("Dashboard");
   const [query, setQuery] = useState("");
   const [buses, setBuses] = useState(initialBuses);
   const [selectedBus, setSelectedBus] = useState(1);
+  const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [zoom, setZoom] = useState(1);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const studentName = user?.name || "Harsh Gawde";
+
+  useEffect(() => {
+    let active = true;
+
+    const syncNotifications = async () => {
+      try {
+        const response = await fetch('/api/notifications');
+        if (response.ok) {
+          const data = await response.json();
+          if (active && Array.isArray(data?.notifications)) {
+            const visibleForStudent = data.notifications.filter(
+              (item) => item.target !== 'Broadcast to Drivers'
+            );
+            setNotifications(visibleForStudent);
+            return;
+          }
+        }
+      } catch {
+        try {
+          const cached = JSON.parse(localStorage.getItem('cdgi_shared_notifications') || '[]');
+          if (active && Array.isArray(cached) && cached.length > 0) {
+            setNotifications((prev) => {
+              const existingIds = new Set(prev.map((n) => n.id));
+              const merged = cached.filter(
+                (n) => n.target !== 'Broadcast to Drivers' && !existingIds.has(n.id)
+              );
+              return merged.length > 0 ? [...merged, ...prev] : prev;
+            });
+          }
+        } catch {
+          return;
+        }
+      }
+    };
+
+    syncNotifications();
+    const timer = setInterval(syncNotifications, 4000);
+    window.addEventListener('focus', syncNotifications);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', syncNotifications);
+    };
+  }, []);
+
+  const markNotificationRead = (notifId) => {
+    setNotifications((prev) =>
+      prev.map((item) => (item.id === notifId ? { ...item, unread: false } : item))
+    );
+    fetch(`/api/notifications/${notifId}/read`, { method: 'PATCH' }).catch(() => null);
+  };
+
+  const markAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, unread: false })));
+    fetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => null);
+  };
 
   const searchResults = useMemo(() => {
     return searchTransitStops(query);
@@ -406,7 +463,8 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                       key={i}
                       className="search-item-row"
                       onClick={() => {
-                        go("My Routes");
+                        setSelectedRouteId(Number(st.routeNumber) || 1);
+                        go("Live Tracking");
                         setQuery("");
                       }}
                     >
@@ -470,7 +528,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                 <div className="profile-dropdown-menu" onClick={(e) => e.stopPropagation()}>
                   <div className="profile-dropdown-info">
                     <strong>{studentName}</strong>
-                    <span>student@cdgi.edu.in</span>
+                    <span>{user?.email || "harsh_gawde@cdgi.edu.in"}</span>
                     <small>B.Tech AI & DS • 3rd Year</small>
                   </div>
                   <hr />
@@ -630,7 +688,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                       </button>
                     </div>
 
-                    <LiveLeafletMap routeId={1} height="415px" />
+                    <LiveLeafletMap routeId={selectedRouteId} height="415px" />
                   </div>
                 </div>
 
@@ -653,7 +711,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                     </div>
 
                     <div className="upcoming-bus-list">
-                      <div className="upcoming-bus-item">
+                      <div
+                        className="upcoming-bus-item"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setSelectedBus(1);
+                          setSelectedRouteId(1);
+                          go("Live Tracking");
+                        }}
+                      >
                         <div className="route-circle-badge circle-green">A</div>
                         <div className="upcoming-item-details">
                           <div className="upcoming-item-top">
@@ -669,7 +735,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                         <ChevronRight size={15} className="item-arrow" />
                       </div>
 
-                      <div className="upcoming-bus-item">
+                      <div
+                        className="upcoming-bus-item"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setSelectedBus(2);
+                          setSelectedRouteId(2);
+                          go("Live Tracking");
+                        }}
+                      >
                         <div className="route-circle-badge circle-blue">B</div>
                         <div className="upcoming-item-details">
                           <div className="upcoming-item-top">
@@ -714,7 +788,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
 
                     <div className="recent-notif-list">
                       {notifications.map((notif) => (
-                        <div key={notif.id} className="recent-notif-item">
+                        <div
+                          key={notif.id}
+                          className="recent-notif-item"
+                          style={{ cursor: "pointer", opacity: notif.unread ? 1 : 0.72 }}
+                          onClick={() => {
+                            markNotificationRead(notif.id);
+                            go("Notifications");
+                          }}
+                        >
                           <div className={`notif-icon-circle ${notif.iconColor}`}>
                             {notif.letter}
                           </div>
@@ -823,7 +905,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                 </button>
               </div>
               <div className="panel-white-card" style={{ padding: "16px" }}>
-                <LiveLeafletMap routeId={1} height="520px" />
+                <LiveLeafletMap routeId={selectedRouteId} height="520px" />
               </div>
             </div>
           )}
@@ -860,6 +942,19 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                       <strong>Route:</strong> {r.origin} ➔ CDGI Main Gate (Arrival: 08:45 AM | Departure: 03:00 PM)
                     </p>
 
+                    <button
+                      type="button"
+                      className="pill-action-btn mint-pill"
+                      style={{ marginBottom: '10px' }}
+                      onClick={() => {
+                        setSelectedRouteId(r.id);
+                        go("Live Tracking");
+                      }}
+                    >
+                      <MapPin size={13} />
+                      <span>Track Live</span>
+                    </button>
+
                     <details style={{ marginTop: '10px', fontSize: '12px' }}>
                       <summary style={{ cursor: 'pointer', fontWeight: 700, color: '#005A50' }}>
                         View All {(r.stops || []).length} Stops & Pickup Timings ▾
@@ -884,18 +979,43 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
             <div className="subpage-container">
               <div className="subpage-header">
                 <h2>🔔 Real-time Notifications & Alerts</h2>
-                <button type="button" className="subpage-back-btn" onClick={() => go("Dashboard")}>
-                  ← Back to Dashboard
-                </button>
+                <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                  {unreadCount > 0 && (
+                    <button type="button" className="subpage-back-btn" onClick={markAllNotificationsRead}>
+                      Mark All Read ({unreadCount})
+                    </button>
+                  )}
+                  <button type="button" className="subpage-back-btn" onClick={() => go("Dashboard")}>
+                    ← Back to Dashboard
+                  </button>
+                </div>
               </div>
               <div className="panel-white-card" style={{ padding: "20px" }}>
                 {notifications.map((n) => (
-                  <div key={n.id} style={{ display: "flex", alignItems: "center", gap: "14px", padding: "12px 0", borderBottom: "1px solid #f1f5f9" }}>
-                    <div className={`notif-icon-circle ${n.iconColor}`}>{n.letter}</div>
-                    <div>
-                      <strong>{n.title}</strong>
-                      <p style={{ fontSize: "12px", color: "#64748b" }}>{n.desc}</p>
+                  <div
+                    key={n.id}
+                    onClick={() => markNotificationRead(n.id)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "14px",
+                      padding: "12px 0",
+                      borderBottom: "1px solid #f1f5f9",
+                      cursor: "pointer",
+                      opacity: n.unread ? 1 : 0.72
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+                      <div className={`notif-icon-circle ${n.iconColor}`}>{n.letter}</div>
+                      <div>
+                        <strong>{n.title}</strong>
+                        <p style={{ fontSize: "12px", color: "#64748b" }}>{n.desc}</p>
+                      </div>
                     </div>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: n.unread ? "#ea580c" : "#059669" }}>
+                      {n.unread ? "Unread" : "Read"}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -907,6 +1027,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
             <UnifiedSettings
               user={user}
               onLogout={onLogout}
+              onUpdateUser={onUpdateUser}
               onBack={() => go("Dashboard")}
             />
           )}

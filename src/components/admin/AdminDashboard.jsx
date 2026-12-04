@@ -64,7 +64,7 @@ const initialSeed = {
   ]
 };
 
-export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
+export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchToStudent }) {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [data, setData] = useState(initialSeed);
   const [searchQuery, setSearchQuery] = useState('');
@@ -78,7 +78,9 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
 
   const [newBus, setNewBus] = useState({ number: '', driver: '', route: 'Route A', location: 'CDGI Main Gate', status: 'On Time' });
   const [newRoute, setNewRoute] = useState({ name: '', start: '', destination: '', stops: 5 });
-  const [newNotif, setNewNotif] = useState({ title: '', detail: 'Broadcast to all campus' });
+  const [newStop, setNewStop] = useState({ stopName: '', routeName: 'Route 1', busNumber: 'Bus #1', driverName: 'MR. SUMIT', morningPickup: '07:45 AM', eveningDropoff: '03:15 PM' });
+  const [customStops, setCustomStops] = useState([]);
+  const [newNotif, setNewNotif] = useState({ title: '', detail: 'Broadcast to all Students' });
   const searchAreaRef = useRef(null);
 
   const adminName = user?.name || "Admin";
@@ -195,11 +197,12 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
     }));
   }, [data.buses, data.routes, data.students, searchQuery]);
 
-  const visibleStops = useMemo(() => (
-    selectedStopId === null
-      ? CDGI_ALL_STOPS.slice(0, 50)
-      : CDGI_ALL_STOPS.filter(stop => stop.id === selectedStopId)
-  ), [selectedStopId]);
+  const visibleStops = useMemo(() => {
+    const combined = [...customStops, ...CDGI_ALL_STOPS];
+    return selectedStopId === null
+      ? combined.slice(0, 50)
+      : combined.filter(stop => stop.id === selectedStopId);
+  }, [customStops, selectedStopId]);
 
   const openSearchResult = (result) => {
     setActiveTab(result.tab);
@@ -248,19 +251,80 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
     showToast(`Added ${newRoute.name} successfully!`);
   };
 
-  const handleSendNotification = (e) => {
+  const handleSendNotification = async (e) => {
     e.preventDefault();
-    if (!newNotif.title) return;
+    if (!newNotif.title.trim()) return;
+    const cleanTitle = newNotif.title.trim();
+    const targetAudience = newNotif.detail || 'Broadcast to all Students';
+    const detailText = `${targetAudience} • Just now`;
     const item = {
       id: Date.now(),
-      title: newNotif.title,
-      detail: `${newNotif.detail} • Just now`,
+      title: cleanTitle,
+      detail: detailText,
       icon: Bell,
       color: 'green'
     };
+
+    try {
+      const response = await fetch('/api/notifications', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: cleanTitle,
+          detail: detailText,
+          target: targetAudience,
+          kind: 'alert'
+        })
+      });
+      if (response.ok) {
+        const payload = await response.json();
+        if (payload?.notification?.id) {
+          item.id = payload.notification.id;
+        }
+      }
+    } catch {
+      const fallbackItem = {
+        id: item.id,
+        title: cleanTitle,
+        desc: detailText,
+        unread: true,
+        kind: 'alert',
+        iconColor: 'orange',
+        letter: '!',
+        target: targetAudience
+      };
+      try {
+        const existing = JSON.parse(localStorage.getItem('cdgi_shared_notifications') || '[]');
+        localStorage.setItem('cdgi_shared_notifications', JSON.stringify([fallbackItem, ...existing]));
+      } catch {
+        return;
+      }
+    }
+
     setData(prev => ({ ...prev, recentNotifications: [item, ...prev.recentNotifications] }));
+    setNewNotif({ title: '', detail: 'Broadcast to all Students' });
     setModalType(null);
     showToast('Campus Notification Broadcasted!');
+  };
+
+  const handleAddStop = (e) => {
+    e.preventDefault();
+    if (!newStop.stopName.trim()) return;
+    const item = {
+      id: Date.now(),
+      stopName: newStop.stopName.trim().toUpperCase(),
+      routeName: newStop.routeName,
+      busNumber: newStop.busNumber,
+      driverName: newStop.driverName,
+      morningPickup: newStop.morningPickup,
+      eveningDropoff: newStop.eveningDropoff
+    };
+    setCustomStops(prev => [item, ...prev]);
+    setModalType(null);
+    setActiveTab('stops');
+    setSelectedStopId(null);
+    showToast(`Added stop ${item.stopName} successfully!`);
+    setNewStop({ stopName: '', routeName: 'Route 1', busNumber: 'Bus #1', driverName: 'MR. SUMIT', morningPickup: '07:45 AM', eveningDropoff: '03:15 PM' });
   };
 
   return (
@@ -279,7 +343,7 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
             { id: 'buses', label: 'Buses', icon: BusIcon },
             { id: 'stops', label: 'Stops', icon: MapPin },
             { id: 'students', label: 'Students', icon: Users },
-            { id: 'notifications', label: 'Notifications', icon: Bell, badge: 3 },
+            { id: 'notifications', label: 'Notifications', icon: Bell, badge: data.recentNotifications.length },
             { id: 'reports', label: 'Reports', icon: BarChart3 },
             { id: 'settings', label: 'Settings', icon: SettingsIcon },
           ].map(({ id, label, icon: Icon, badge }) => (
@@ -406,7 +470,7 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
               title="Notifications"
             >
               <Bell size={20} />
-              <span className="bell-badge-count">3</span>
+              <span className="bell-badge-count">{data.recentNotifications.length}</span>
             </button>
 
             {/* Profile Dropdown */}
@@ -417,7 +481,7 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
                 className="user-profile-avatar"
               />
               <div className="user-profile-details">
-                <span className="user-profile-name">Admin</span>
+                <span className="user-profile-name">{adminName}</span>
                 <span className="user-profile-role">CDGI Admin</span>
               </div>
               <ChevronDown size={14} className="profile-chevron" />
@@ -425,8 +489,8 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
               {profileOpen && (
                 <div className="profile-dropdown-menu" onClick={(e) => e.stopPropagation()}>
                   <div className="profile-dropdown-info">
-                    <strong>CDGI Administrator</strong>
-                    <span>admin@cdgi.edu.in</span>
+                    <strong>{adminName}</strong>
+                    <span>{user?.email || 'admin@cdgi.edu.in'}</span>
                     <small>Fleet & Operations Control</small>
                   </div>
                   <hr />
@@ -1097,6 +1161,7 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
             <UnifiedSettings
               user={user}
               onLogout={onLogout}
+              onUpdateUser={onUpdateUser}
               onBack={() => setActiveTab('dashboard')}
             />
           )}
@@ -1222,6 +1287,57 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
               <div className="modal-actions">
                 <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
                 <button type="submit" className="btn-submit">Broadcast Alert</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {modalType === 'stop' && (
+        <div className="admin-modal-backdrop" onClick={() => setModalType(null)}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Add New Transit Stop</h3>
+            <form onSubmit={handleAddStop}>
+              <div className="modal-input-field">
+                <label>Stop Name / Landmark</label>
+                <input
+                  type="text"
+                  value={newStop.stopName}
+                  onChange={(e) => setNewStop({ ...newStop, stopName: e.target.value })}
+                  placeholder="e.g. Bhanwarkuan Square"
+                  required
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Assigned Route</label>
+                <input
+                  type="text"
+                  value={newStop.routeName}
+                  onChange={(e) => setNewStop({ ...newStop, routeName: e.target.value })}
+                  placeholder="Route 1"
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Assigned Bus</label>
+                <input
+                  type="text"
+                  value={newStop.busNumber}
+                  onChange={(e) => setNewStop({ ...newStop, busNumber: e.target.value })}
+                  placeholder="Bus #1"
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Morning Pickup</label>
+                <input
+                  type="text"
+                  value={newStop.morningPickup}
+                  onChange={(e) => setNewStop({ ...newStop, morningPickup: e.target.value })}
+                  placeholder="07:45 AM"
+                />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
+                <button type="submit" className="btn-submit">Add Stop</button>
               </div>
             </form>
           </div>
