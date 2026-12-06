@@ -631,6 +631,71 @@
   text-decoration: underline;
 }
 
+.ml-status-badge {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.ml-status-badge.status-on-time {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.ml-status-badge.status-slightly-delayed {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
+.ml-status-badge.status-delayed {
+  background: #FEE2E2;
+  color: #991B1B;
+}
+
+.ml-delay-meta {
+  font-weight: 600;
+  color: #0F172A;
+}
+
+.ml-stat-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ml-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ml-refresh-btn:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.spin-icon {
+  animation: mlSpin 0.9s linear infinite;
+}
+
+@keyframes mlSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 /* ========================================================
    Middle Grid (Live Tracking + Upcoming & Notifs)
    ======================================================== */

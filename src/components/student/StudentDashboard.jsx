@@ -32,6 +32,7 @@ import { CampusRideLogo } from "../common/BrandLogos";
 import LiveLeafletMap from "../common/LiveLeafletMap";
 import UnifiedSettings from "../common/UnifiedSettings";
 import { CDGI_ROUTES, CDGI_BUSES, CDGI_ALL_STOPS, searchTransitStops } from "../../data/transitDatabase";
+import { predictBusEta } from "../../services/mlApi";
 import "./StudentDashboard.css";
 
 const studentAvatarUrl = "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=150&auto=format&fit=crop&q=80";
@@ -297,6 +298,9 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
   const [zoom, setZoom] = useState(1);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mlPrediction, setMlPrediction] = useState(null);
+  const [mlLoading, setMlLoading] = useState(false);
+  const [mlRefreshTick, setMlRefreshTick] = useState(0);
   const studentName = user?.name || "Harsh Gawde";
 
   const searchResults = useMemo(() => {
@@ -305,6 +309,55 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
 
   const unreadCount = notifications.filter((n) => n.unread).length;
   const activeBus = buses.find((b) => b.id === selectedBus) || buses[0] || initialBuses[0];
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let isMounted = true;
+
+    async function fetchPrediction() {
+      setMlLoading(true);
+      const stopsCount = activeBus.stops?.length || 3;
+      const baseEta = Number(activeBus.eta || 6);
+      const result = await predictBusEta(
+        {
+          route_id: activeBus.id,
+          current_stop_sequence: 2,
+          target_stop_sequence: stopsCount + 5,
+          distance_to_target_km: Math.max(1.5, Math.round(baseEta * 0.65 * 10) / 10),
+          current_speed_kmph: 36.5,
+          historical_avg_time_mins: baseEta,
+          traffic_level: activeBus.id === 2 ? 2 : 1,
+          stops_remaining_count: Math.max(1, stopsCount - 1),
+          previous_stop_delay_mins: activeBus.id === 2 ? 2.5 : 0.4,
+        },
+        { signal: controller.signal }
+      );
+
+      if (isMounted && !controller.signal.aborted) {
+        setMlPrediction(result);
+        setMlLoading(false);
+      }
+    }
+
+    fetchPrediction();
+    const intervalId = setInterval(fetchPrediction, 30000);
+
+    return () => {
+      isMounted = false;
+      controller.abort();
+      clearInterval(intervalId);
+    };
+  }, [activeBus.id, activeBus.eta, activeBus.stops, mlRefreshTick]);
+
+  const predictedEta = mlPrediction?.predicted_eta_minutes ?? activeBus.eta;
+  const predictedDelay = mlPrediction?.predicted_delay_minutes ?? 0;
+  const predictedStatus = mlPrediction?.status ?? activeBus.status;
+  const statusClass =
+    predictedStatus === "Delayed"
+      ? "status-delayed"
+      : predictedStatus === "Slightly Delayed"
+        ? "status-slightly-delayed"
+        : "status-on-time";
 
   const go = (target) => {
     setPage(target);
@@ -555,17 +608,45 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       <Bus size={22} color="#005A50" />
                     </div>
                     <span className="stat-label">Next Bus</span>
+                    <span className={`ml-status-badge ${statusClass}`}>
+                      {predictedStatus}
+                    </span>
                   </div>
                   <h3 className="stat-main-title">{activeBus.name}</h3>
-                  <p className="stat-subtext">Arriving at your stop</p>
-                  <div className="stat-action-row">
+                  <p className="stat-subtext">
+                    Arriving at {activeBus.nextStop} •{" "}
+                    <span className="ml-delay-meta">
+                      {predictedDelay > 0
+                        ? `+${predictedDelay} min delay`
+                        : "0 min delay"}
+                    </span>
+                  </p>
+                  <div className="stat-action-row ml-stat-actions">
                     <button
                       type="button"
                       className="pill-action-btn mint-pill"
                       onClick={() => go("Live Tracking")}
                     >
-                      <span>{activeBus.eta} mins</span>
+                      <span>
+                        {mlLoading && !mlPrediction
+                          ? "Predicting..."
+                          : `${predictedEta} mins ETA`}
+                      </span>
                       <ChevronRight size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ml-refresh-btn"
+                      onClick={() => setMlRefreshTick((t) => t + 1)}
+                      title={
+                        mlPrediction?.isFallback
+                          ? "Offline estimate (click to retry ML service)"
+                          : "Live ML prediction (click to refresh)"
+                      }
+                      aria-label="Refresh ETA prediction"
+                    >
+                      <RefreshCw size={12} className={mlLoading ? "spin-icon" : ""} />
+                      <span>{mlPrediction?.isFallback ? "Offline Est." : "ML Live"}</span>
                     </button>
                   </div>
                 </div>
