@@ -1,0 +1,5 @@
+*.pkl
+__pycache__/
+data/*.csv
+!data/.gitkeep
+!models/.gitkeep

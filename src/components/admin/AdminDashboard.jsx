@@ -64,7 +64,7 @@ const initialSeed = {
   ]
 };
 
-export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
+export default function AdminDashboard({ user, onLogout, onSwitchToStudent, onSwitchToDriver }) {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [data, setData] = useState(initialSeed);
   const [searchQuery, setSearchQuery] = useState('');
@@ -398,6 +398,17 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
                 <span>Student View</span>
               </button>
             )}
+            {onSwitchToDriver && (
+              <button
+                type="button"
+                className="role-switcher-pill-btn"
+                onClick={onSwitchToDriver}
+                title="Switch to Driver Dashboard View"
+              >
+                <BusIcon size={15} />
+                <span>Driver View</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -436,6 +447,11 @@ export default function AdminDashboard({ user, onLogout, onSwitchToStudent }) {
                   {onSwitchToStudent && (
                     <button type="button" onClick={onSwitchToStudent}>
                       <GraduationCap size={15} /> Switch to Student View
+                    </button>
+                  )}
+                  {onSwitchToDriver && (
+                    <button type="button" onClick={onSwitchToDriver}>
+                      <BusIcon size={15} /> Switch to Driver View
                     </button>
                   )}
                   <button type="button" className="menu-logout-btn" onClick={onLogout}>

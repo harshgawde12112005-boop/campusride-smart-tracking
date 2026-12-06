@@ -10,7 +10,7 @@ import {
   Bus
 } from 'lucide-react';
 import { CampusRideLogo } from '../common/BrandLogos';
-import './Login.css';
+import './login.css';
 
 export function Login({ onLoginSuccess }) {
   const [role, setRole] = useState('student'); // 'student' | 'admin' | 'driver'

@@ -288,7 +288,7 @@ function RealisticCampusMap({ buses, selectedBus, zoom, setZoom }) {
   );
 }
 
-export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
+export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSwitchToDriver }) {
   const [page, setPage] = useState("Dashboard");
   const [query, setQuery] = useState("");
   const [buses, setBuses] = useState(initialBuses);
@@ -442,6 +442,17 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                 <span>Admin View</span>
               </button>
             )}
+            {onSwitchToDriver && (
+              <button
+                type="button"
+                className="role-switcher-pill-btn"
+                onClick={onSwitchToDriver}
+                title="Switch to Driver Dashboard View"
+              >
+                <Bus size={15} />
+                <span>Driver View</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -480,6 +491,11 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin }) {
                   {onSwitchToAdmin && (
                     <button type="button" onClick={onSwitchToAdmin}>
                       <ShieldCheck size={15} /> Switch to Admin View
+                    </button>
+                  )}
+                  {onSwitchToDriver && (
+                    <button type="button" onClick={onSwitchToDriver}>
+                      <Bus size={15} /> Switch to Driver View
                     </button>
                   )}
                   <button type="button" className="menu-logout-btn" onClick={onLogout}>
