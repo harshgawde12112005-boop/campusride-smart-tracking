@@ -140,6 +140,14 @@ route/stop-order composite FK needs its own supporting index. Parent references
 are supported by `route_stops` primary key `(route_id, stop_id)` and unique key
 `(route_id, stop_order)`.
 
+### Route-stop order constraint status
+
+`route_stops.stop_order` is `INT NOT NULL` and unique per route, but
+`schema.sql` does not define `CHECK (stop_order >= 1)`. A positive-value CHECK
+is a proposed improvement only; it has not been added or applied. MySQL
+enforces CHECK constraints starting with 8.0.16, but the exact live server
+version and existing live data/constraints remain **NOT VERIFIED**.
+
 ## CSV import mappings and offline verification
 
 Offline preflight verified these files and headers:
@@ -257,6 +265,11 @@ delay_minutes
   source schedule values parsed, with no duplicate source schedule keys.
   These results validate source consistency only; they do not resolve live
   database IDs, physical stop identities, or existing schedule conflicts.
+- A separate exact-row ETA audit compared all 19 fields across 14,040
+  nonblank records and found 0 exact duplicate groups and 0 repeated rows.
+  This does not establish whether logical duplicates exist: the source owner
+  has not defined a logical ETA key, so logical duplicates remain **NOT
+  VERIFIED**.
 - `target_stop_name` is a source label, not proof of physical stop identity.
   Resolve the target against a reviewed route/stop crosswalk.
 - Generate `source_row_number` as a 1-based parsed data-record ordinal,
@@ -271,8 +284,18 @@ delay_minutes
 **CSV import is BLOCKED.** Offline source route sequences and ETA target-order
 conversions passed the dry run, but live route-code IDs, physical stop
 mappings, driver identities, live route-stop order, existing schedules, and
-live target-table definitions have not been verified. Do not import data
-while these blockers remain.
+live target-table definitions have not been verified. Live schema verification,
+mappings, data counts, and schedule conflict checks remain **NOT VERIFIED**.
+Do not import data while these blockers remain.
+
+## Handoff and submission status
+
+The GitHub database handoff was pushed to branch `database-development` in
+commit `86de694` (`database: document Option 2 handoff and import blockers`).
+This confirms the handoff was pushed; it does not claim that the assignment was
+submitted. Offline validation is complete, while live verification and CSV
+import remain pending. Import remains **BLOCKED / NOT READY** under approved
+Option 2 until authoritative mappings and required approvals are available.
 
 ## Validation and safe import procedure
 
@@ -315,3 +338,8 @@ import ledger/report and abort by default if that checksum was already
 imported; the unique `(batch_id, source_row_number)` key only prevents
 duplicate source-row numbers within one batch. Do not treat a new batch ID as
 protection against re-importing the same file.
+
+These are recommendations, not implemented safeguards. SHA-256 file
+protection, a durable hash-based re-import ledger, an importer, tested
+transaction/rollback handling, and a durable rejected-row workflow are not
+implemented. Documenting these requirements does not mean they are complete.

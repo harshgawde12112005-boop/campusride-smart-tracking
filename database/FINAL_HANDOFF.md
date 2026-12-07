@@ -35,6 +35,12 @@ these definitions. Whether a migration is required is therefore **NOT
 VERIFIED**. `CREATE TABLE IF NOT EXISTS` does not reconcile a differing
 existing table definition.
 
+`route_stops.stop_order` is `INT NOT NULL` and unique per route, but the target
+schema has no `CHECK (stop_order >= 1)`. A positive-value CHECK is a proposed
+improvement only; it has not been added or applied. Although MySQL enforces
+CHECK constraints starting with 8.0.16, the exact live MySQL version and
+existing live data/constraints remain **NOT VERIFIED**.
+
 ## Completed work
 
 - The route/stop source is
@@ -49,6 +55,11 @@ existing table definition.
   values, and found no duplicate source schedule keys. This verifies source
   consistency only; it does not verify live database IDs or physical stop
   identity. The offline validation was not repeated for this handoff.
+- A separate exact-row ETA audit compared all 19 fields across 14,040
+  nonblank records and found 0 exact duplicate groups and 0 repeated rows.
+  Exact-row equality is distinct from logical duplication. The source owner
+  has not defined a logical ETA key, so logical duplicates remain **NOT
+  VERIFIED**.
 - Read-only verification files are prepared:
   - [`verify_schema_readonly.sql`](./verify_schema_readonly.sql): seven
     metadata SELECT checks covering schema presence/defaults, tables/engines,
@@ -73,8 +84,10 @@ evidence is available for the five import-readiness result sets.
 
 Consequently, live table and column definitions, keys, indexes, CHECK
 constraints, character sets/collations, and route/stop/driver/schedule
-mappings are not fully confirmed. No live route, stop, route-stop, driver,
-bus, or schedule record counts are established by the available evidence.
+mappings are not fully confirmed. Live schema verification, mappings, data
+counts, and schedule conflict checks remain **NOT VERIFIED**. No live route,
+stop, route-stop, driver, bus, or schedule record counts are established by
+the available evidence.
 
 ## Missing mappings and source information
 
@@ -114,6 +127,11 @@ live IDs or physical stop identities. Live schema compatibility, source-to-live
 mappings, and existing schedule conflicts remain unverified. No importer is
 included in this folder.
 
+SHA-256 file protection, a durable hash-based re-import ledger, an implemented
+importer, tested transaction/rollback handling, and a durable rejected-row
+workflow are **NOT IMPLEMENTED**. The safeguards described below are
+recommendations, not evidence that these controls have been built or tested.
+
 ## Requirements for a future safe import
 
 Before any import:
@@ -141,6 +159,16 @@ Before any import:
 Read-only audit permission does not authorize schema changes or data writes.
 Those require separate explicit approval.
 
+## GitHub handoff and submission status
+
+The database handoff was successfully pushed to GitHub on branch
+`database-development` in commit `86de694` (`database: document Option 2
+handoff and import blockers`). Offline validation is complete. Live database
+verification and CSV import remain pending; import remains **BLOCKED / NOT
+READY** under approved Option 2 until authoritative mappings and required
+approvals are available. The GitHub push does not mean the assignment itself
+has been submitted.
+
 ## Existing Git work preserved
 
 At handoff creation, the branch was `database-development`. Existing Git
@@ -156,7 +184,7 @@ status showed:
 - Git also showed an untracked root-level `CampusRide MySQL.session.sql`;
   it is outside this database work and was left untouched.
 
-This handoff adds one new untracked file:
-`database/FINAL_HANDOFF.md`. No other files were changed. No SQL was executed,
-no database objects were changed, no CSV data was imported, and no submission,
-commit, or push was performed.
+The status above records the state when this handoff was first created. The
+approved database handoff was subsequently committed and pushed as noted
+above. No SQL was executed, no database objects were changed, no CSV data was
+imported, and no claim is made that the assignment has been submitted.
