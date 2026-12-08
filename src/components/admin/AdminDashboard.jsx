@@ -64,8 +64,17 @@ const initialSeed = {
   ]
 };
 
-export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchToStudent }) {
-  const [activeTab, setActiveTab] = useState('dashboard');
+export default function AdminDashboard({ user, currentTab = null, onTabChange = null, onLogout, onUpdateUser, onSwitchToStudent }) {
+  const [internalTab, setInternalTab] = useState('dashboard');
+  const activeTab = currentTab || internalTab;
+  const selectTab = (tab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+    }
+    setProfileOpen(false);
+  };
   const [data, setData] = useState(initialSeed);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -80,10 +89,66 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
   const [newRoute, setNewRoute] = useState({ name: '', start: '', destination: '', stops: 5 });
   const [newStop, setNewStop] = useState({ stopName: '', routeName: 'Route 1', busNumber: 'Bus #1', driverName: 'MR. SUMIT', morningPickup: '07:45 AM', eveningDropoff: '03:15 PM' });
   const [customStops, setCustomStops] = useState([]);
+  const [dbStops, setDbStops] = useState(CDGI_ALL_STOPS.slice(0, 50));
+  const [totalStopsCount, setTotalStopsCount] = useState(CDGI_TRANSIT_STATS.totalStops);
   const [newNotif, setNewNotif] = useState({ title: '', detail: 'Broadcast to all Students' });
   const searchAreaRef = useRef(null);
 
   const adminName = user?.name || "Admin";
+
+  useEffect(() => {
+    let active = true;
+    const loadAdminData = async () => {
+      try {
+        const [busesRes, routesRes, stopsRes, studentsRes, notifRes] = await Promise.all([
+          fetch('/api/buses'),
+          fetch('/api/routes'),
+          fetch('/api/stops?limit=100'),
+          fetch('/api/students'),
+          fetch('/api/notifications')
+        ]);
+        if (!active) return;
+
+        const [busesJson, routesJson, stopsJson, studentsJson, notifJson] = await Promise.all([
+          busesRes.ok ? busesRes.json() : null,
+          routesRes.ok ? routesRes.json() : null,
+          stopsRes.ok ? stopsRes.json() : null,
+          studentsRes.ok ? studentsRes.json() : null,
+          notifRes.ok ? notifRes.json() : null
+        ]);
+        if (!active) return;
+
+        setData(prev => ({
+          ...prev,
+          buses: Array.isArray(busesJson?.buses) && busesJson.buses.length > 0 ? busesJson.buses : prev.buses,
+          routes: Array.isArray(routesJson?.routes) && routesJson.routes.length > 0 ? routesJson.routes : prev.routes,
+          students: Array.isArray(studentsJson?.students) && studentsJson.students.length > 0 ? studentsJson.students : prev.students,
+          recentNotifications: Array.isArray(notifJson?.notifications) && notifJson.notifications.length > 0
+            ? notifJson.notifications.map(n => ({
+                id: n.id,
+                title: n.title,
+                detail: n.desc || n.detail,
+                icon: Bell,
+                color: n.color || 'green'
+              }))
+            : prev.recentNotifications
+        }));
+
+        if (Array.isArray(stopsJson?.stops) && stopsJson.stops.length > 0) {
+          setDbStops(stopsJson.stops);
+        }
+        if (typeof stopsJson?.total === 'number') {
+          setTotalStopsCount(stopsJson.total);
+        }
+      } catch {
+        return;
+      }
+    };
+    loadAdminData();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const handleOutsideClick = (event) => {
@@ -198,23 +263,23 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
   }, [data.buses, data.routes, data.students, searchQuery]);
 
   const visibleStops = useMemo(() => {
-    const combined = [...customStops, ...CDGI_ALL_STOPS];
+    const combined = [...customStops, ...dbStops];
     return selectedStopId === null
       ? combined.slice(0, 50)
       : combined.filter(stop => stop.id === selectedStopId);
-  }, [customStops, selectedStopId]);
+  }, [customStops, dbStops, selectedStopId]);
 
   const openSearchResult = (result) => {
-    setActiveTab(result.tab);
+    selectTab(result.tab);
     setSelectedStopId(result.recordId ?? null);
     setSearchQuery('');
     setSearchOpen(false);
   };
 
-  const handleAddBus = (e) => {
+  const handleAddBus = async (e) => {
     e.preventDefault();
     if (!newBus.number) return;
-    const item = {
+    let item = {
       id: Date.now(),
       number: newBus.number,
       driver: newBus.driver || 'Assigned Driver',
@@ -225,16 +290,29 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
       x: 350,
       y: 200
     };
+    try {
+      const response = await fetch('/api/buses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newBus)
+      });
+      if (response.ok) {
+        const json = await response.json();
+        if (json?.bus) item = { ...item, ...json.bus };
+      }
+    } catch {
+      return;
+    }
     setData(prev => ({ ...prev, buses: [item, ...prev.buses] }));
     setModalType(null);
     showToast(`Added ${newBus.number} successfully!`);
     setNewBus({ number: '', driver: '', route: 'Route A', location: 'CDGI Main Gate', status: 'On Time' });
   };
 
-  const handleAddRoute = (e) => {
+  const handleAddRoute = async (e) => {
     e.preventDefault();
     if (!newRoute.name) return;
-    const item = {
+    let item = {
       id: Date.now(),
       name: newRoute.name,
       routeName: newRoute.name,
@@ -246,9 +324,23 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
       performance: 90,
       status: 'Active'
     };
+    try {
+      const response = await fetch('/api/routes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newRoute)
+      });
+      if (response.ok) {
+        const json = await response.json();
+        if (json?.route) item = { ...item, ...json.route };
+      }
+    } catch {
+      return;
+    }
     setData(prev => ({ ...prev, routes: [...prev.routes, item] }));
     setModalType(null);
     showToast(`Added ${newRoute.name} successfully!`);
+    setNewRoute({ name: '', start: '', destination: '', stops: 5 });
   };
 
   const handleSendNotification = async (e) => {
@@ -307,10 +399,10 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
     showToast('Campus Notification Broadcasted!');
   };
 
-  const handleAddStop = (e) => {
+  const handleAddStop = async (e) => {
     e.preventDefault();
     if (!newStop.stopName.trim()) return;
-    const item = {
+    let item = {
       id: Date.now(),
       stopName: newStop.stopName.trim().toUpperCase(),
       routeName: newStop.routeName,
@@ -319,9 +411,23 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
       morningPickup: newStop.morningPickup,
       eveningDropoff: newStop.eveningDropoff
     };
+    try {
+      const response = await fetch('/api/stops', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newStop)
+      });
+      if (response.ok) {
+        const json = await response.json();
+        if (json?.stop) item = json.stop;
+      }
+    } catch {
+      return;
+    }
     setCustomStops(prev => [item, ...prev]);
+    setTotalStopsCount(prev => prev + 1);
     setModalType(null);
-    setActiveTab('stops');
+    selectTab('stops');
     setSelectedStopId(null);
     showToast(`Added stop ${item.stopName} successfully!`);
     setNewStop({ stopName: '', routeName: 'Route 1', busNumber: 'Bus #1', driverName: 'MR. SUMIT', morningPickup: '07:45 AM', eveningDropoff: '03:15 PM' });
@@ -351,7 +457,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
               key={id}
               type="button"
               className={`admin-nav-item ${activeTab === id ? 'active' : ''}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => selectTab(id)}
             >
               <Icon size={18} />
               <span>{label}</span>
@@ -466,7 +572,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
             <button
               type="button"
               className="topbar-bell-btn"
-              onClick={() => setActiveTab('notifications')}
+              onClick={() => selectTab('notifications')}
               title="Notifications"
             >
               <Bell size={20} />
@@ -494,7 +600,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                     <small>Fleet & Operations Control</small>
                   </div>
                   <hr />
-                  <button type="button" onClick={() => setActiveTab('settings')}>
+                  <button type="button" onClick={() => selectTab('settings')}>
                     <SettingsIcon size={15} /> System Settings
                   </button>
                   {onSwitchToStudent && (
@@ -572,9 +678,9 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                     </div>
                     <span className="kpi-label">Total Stops</span>
                   </div>
-                  <h3 className="kpi-number">{CDGI_TRANSIT_STATS.totalStops}</h3>
+                  <h3 className="kpi-number">{totalStopsCount}</h3>
                   <div className="kpi-subtext">
-                    <span className="active-dot orange" /> {CDGI_TRANSIT_STATS.totalStops - 12} Active <span className="sep">|</span> 12 Inactive
+                    <span className="active-dot orange" /> {Math.max(0, totalStopsCount - 12)} Active <span className="sep">|</span> 12 Inactive
                   </div>
                 </div>
 
@@ -625,7 +731,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                       <button 
                         type="button" 
                         className="panel-view-all-link"
-                        onClick={() => setActiveTab('tracking')}
+                        onClick={() => selectTab('tracking')}
                       >
                         View All
                       </button>
@@ -698,7 +804,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                     <button 
                       type="button" 
                       className="panel-view-all-link"
-                      onClick={() => setActiveTab('buses')}
+                      onClick={() => selectTab('buses')}
                     >
                       View All
                     </button>
@@ -801,7 +907,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                     <button 
                       type="button" 
                       className="panel-view-all-link"
-                      onClick={() => setActiveTab('notifications')}
+                      onClick={() => selectTab('notifications')}
                     >
                       View All
                     </button>
@@ -867,6 +973,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                             type="button" 
                             style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}
                             onClick={() => {
+                              fetch(`/api/buses/${b.id}`, { method: 'DELETE' }).catch(() => null);
                               setData(prev => ({ ...prev, buses: prev.buses.filter(x => x.id !== b.id) }));
                               showToast(`Removed ${b.number}`);
                             }}
@@ -892,7 +999,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
                     Real-time GPS monitor across {data.buses.length} active CDGI transit buses
                   </p>
                 </div>
-                <button type="button" className="btn-primary-admin" onClick={() => setActiveTab('dashboard')}>
+                <button type="button" className="btn-primary-admin" onClick={() => selectTab('dashboard')}>
                   ← Back to Dashboard
                 </button>
               </div>
@@ -1162,7 +1269,7 @@ export default function AdminDashboard({ user, onLogout, onUpdateUser, onSwitchT
               user={user}
               onLogout={onLogout}
               onUpdateUser={onUpdateUser}
-              onBack={() => setActiveTab('dashboard')}
+              onBack={() => selectTab('dashboard')}
             />
           )}
         </main>

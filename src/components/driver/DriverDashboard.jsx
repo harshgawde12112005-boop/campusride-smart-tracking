@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   LayoutDashboard,
   MapPin,
@@ -32,8 +32,17 @@ import './DriverDashboard.css';
 
 const driverAvatarUrl = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80";
 
-export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStudent, onSwitchToAdmin }) {
-  const [activeTab, setActiveTab] = useState('dashboard');
+export function DriverDashboard({ user, currentTab = null, onTabChange = null, onLogout, onUpdateUser, onSwitchToStudent, onSwitchToAdmin }) {
+  const [internalTab, setInternalTab] = useState('dashboard');
+  const activeTab = currentTab || internalTab;
+  const selectTab = (tab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+    }
+    setProfileOpen(false);
+  };
   const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [currentStopIndex, setCurrentStopIndex] = useState(3); // Aerodrum Thana
   const [tripStatus, setTripStatus] = useState('In Progress'); // 'Scheduled' | 'In Progress' | 'Completed'
@@ -44,6 +53,7 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
   const [delayMinutes, setDelayMinutes] = useState('5');
   const [delayReason, setDelayReason] = useState('Traffic Congestion');
   const [sosActive, setSosActive] = useState(false);
+  const [activeTripId, setActiveTripId] = useState(1);
   const [alerts, setAlerts] = useState([
     {
       id: 1,
@@ -61,6 +71,54 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
     }
   ]);
 
+  useEffect(() => {
+    let active = true;
+    const syncTripAndAlerts = async () => {
+      try {
+        const [tripsRes, notifRes] = await Promise.all([
+          fetch('/api/trips/active'),
+          fetch('/api/notifications')
+        ]);
+        if (!active) return;
+
+        if (tripsRes.ok) {
+          const tripsJson = await tripsRes.json();
+          const matched = (tripsJson?.trips || []).find(
+            (t) => Number(t.routeId) === Number(selectedRouteId)
+          );
+          if (matched) {
+            setActiveTripId(matched.tripId);
+            setCurrentStopIndex(Math.max(0, (matched.currentStopOrder || 1) - 1));
+            setTripStatus(matched.tripStatus || 'In Progress');
+          }
+        }
+
+        if (notifRes.ok) {
+          const notifJson = await notifRes.json();
+          const driverAlerts = (notifJson?.notifications || [])
+            .filter((n) => n.target !== 'Broadcast to all Students')
+            .map((n) => ({
+              id: n.id,
+              title: n.title,
+              detail: n.desc || n.detail,
+              borderColor: n.kind === 'alert' ? '#F26A21' : '#005A50',
+              bgColor: n.kind === 'alert' ? '#fff7ed' : '#f8fafc'
+            }));
+          if (driverAlerts.length > 0) {
+            setAlerts(driverAlerts);
+          }
+        }
+      } catch {
+        return;
+      }
+    };
+
+    syncTripAndAlerts();
+    return () => {
+      active = false;
+    };
+  }, [selectedRouteId]);
+
   // Active route from official database
   const activeRoute = useMemo(() => {
     return CDGI_ROUTES.find(r => r.id === Number(selectedRouteId)) || CDGI_ROUTES[0];
@@ -75,7 +133,8 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
     setTimeout(() => setToastMessage(''), 3200);
   };
 
-  const handleNextStop = () => {
+  const handleNextStop = async () => {
+    fetch(`/api/trips/${activeTripId}/advance`, { method: 'PATCH' }).catch(() => null);
     if (currentStopIndex < activeRoute.stops.length - 1) {
       const nextIdx = currentStopIndex + 1;
       setCurrentStopIndex(nextIdx);
@@ -103,6 +162,15 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
   const handleSendDelay = (e) => {
     e.preventDefault();
     setDelayModalOpen(false);
+    fetch(`/api/trips/${activeTripId}/delay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        minutes: delayMinutes,
+        reason: delayReason,
+        routeName: activeRoute.routeName
+      })
+    }).catch(() => null);
     setAlerts((prev) => [
       {
         id: Date.now(),
@@ -118,6 +186,14 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
 
   const handleTriggerSos = () => {
     setSosActive(true);
+    fetch(`/api/trips/${activeTripId}/sos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        busNumber,
+        routeName: activeRoute.routeName
+      })
+    }).catch(() => null);
     setAlerts((prev) => [
       {
         id: Date.now(),
@@ -155,7 +231,7 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
               key={id}
               type="button"
               className={`driver-nav-item ${activeTab === id ? 'active' : ''}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => selectTab(id)}
             >
               <Icon size={18} />
               <span>{label}</span>
@@ -230,7 +306,7 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
             <button 
               type="button" 
               className="topbar-bell-btn"
-              onClick={() => setActiveTab('alerts')}
+              onClick={() => selectTab('alerts')}
               title="Notifications"
             >
               <Bell size={20} />
@@ -254,7 +330,7 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
                     <small>CDGI Commercial Pilot • ID: DRV-042</small>
                   </div>
                   <hr />
-                  <button type="button" onClick={() => setActiveTab('settings')}>
+                  <button type="button" onClick={() => selectTab('settings')}>
                     <ShieldCheck size={15} /> Driver Credentials
                   </button>
                   <button type="button" className="menu-logout-btn" onClick={onLogout}>
@@ -689,7 +765,7 @@ export function DriverDashboard({ user, onLogout, onUpdateUser, onSwitchToStuden
               user={user}
               onLogout={onLogout}
               onUpdateUser={onUpdateUser}
-              onBack={() => setActiveTab('dashboard')}
+              onBack={() => selectTab('dashboard')}
             />
           )}
         </main>

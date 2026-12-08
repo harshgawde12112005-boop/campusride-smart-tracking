@@ -288,10 +288,12 @@ function RealisticCampusMap({ buses, selectedBus, zoom, setZoom }) {
   );
 }
 
-export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitchToAdmin }) {
-  const [page, setPage] = useState("Dashboard");
+export default function StudentDashboard({ user, currentPage = null, onPageChange = null, onLogout, onUpdateUser, onSwitchToAdmin }) {
+  const [internalPage, setInternalPage] = useState("Dashboard");
+  const page = currentPage || internalPage;
   const [query, setQuery] = useState("");
   const [buses, setBuses] = useState(initialBuses);
+  const [routesList, setRoutesList] = useState(CDGI_ROUTES);
   const [selectedBus, setSelectedBus] = useState(1);
   const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [notifications, setNotifications] = useState(initialNotifications);
@@ -299,6 +301,21 @@ export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitc
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const studentName = user?.name || "Harsh Gawde";
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/routes')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.routes) && data.routes.length > 0) {
+          setRoutesList(data.routes);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -364,7 +381,11 @@ export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitc
   const activeBus = buses.find((b) => b.id === selectedBus) || buses[0] || initialBuses[0];
 
   const go = (target) => {
-    setPage(target);
+    if (onPageChange) {
+      onPageChange(target);
+    } else {
+      setInternalPage(target);
+    }
     setProfileOpen(false);
     setMobileMenuOpen(false);
   };
@@ -915,7 +936,7 @@ export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitc
             <div className="subpage-container">
               <div className="subpage-header">
                 <div>
-                  <h2>🔀 Official CDGI Transit Routes ({CDGI_ROUTES.length} Routes • 380+ Stops)</h2>
+                  <h2>🔀 Official CDGI Transit Routes ({routesList.length} Routes • 380+ Stops)</h2>
                   <p style={{ color: '#64748b', fontSize: '12.5px', margin: '4px 0 0' }}>
                     Connected to official transit database: Indore, Mhow, Dewas, Sanawad, Pithampur & Dhar
                   </p>
@@ -925,7 +946,7 @@ export default function StudentDashboard({ user, onLogout, onUpdateUser, onSwitc
                 </button>
               </div>
               <div className="subpage-routes-grid">
-                {CDGI_ROUTES.map((r) => (
+                {routesList.map((r) => (
                   <div key={r.id} className="panel-white-card" style={{ padding: "18px" }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

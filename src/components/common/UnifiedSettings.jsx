@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   User,
   ShieldCheck,
@@ -59,6 +59,33 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
 
   const [toastMessage, setToastMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/settings')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.settings) return;
+        const s = data.settings;
+        if (s.selectedRouteId) setSelectedRouteId(s.selectedRouteId);
+        if (s.selectedStop) setSelectedStop(s.selectedStop);
+        if (s.alertWindow) setAlertWindow(s.alertWindow);
+        if (s.preferredShift) setPreferredShift(s.preferredShift);
+        if (typeof s.pushEnabled === 'boolean') setPushEnabled(s.pushEnabled);
+        if (typeof s.smsEnabled === 'boolean') setSmsEnabled(s.smsEnabled);
+        if (typeof s.parentAlerts === 'boolean') setParentAlerts(s.parentAlerts);
+        if (s.parentPhone) setParentPhone(s.parentPhone);
+        if (typeof s.trafficAlerts === 'boolean') setTrafficAlerts(s.trafficAlerts);
+        if (s.gpsInterval) setGpsInterval(s.gpsInterval);
+        if (s.geofenceRadius) setGeofenceRadius(s.geofenceRadius);
+        if (s.speedLimit) setSpeedLimit(s.speedLimit);
+        if (s.emergencyHotline) setEmergencyHotline(s.emergencyHotline);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const selectedRouteObj = CDGI_ROUTES.find(r => r.id === Number(selectedRouteId)) || CDGI_ROUTES[0];
 
