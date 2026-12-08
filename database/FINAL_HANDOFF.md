@@ -35,11 +35,11 @@ these definitions. Whether a migration is required is therefore **NOT
 VERIFIED**. `CREATE TABLE IF NOT EXISTS` does not reconcile a differing
 existing table definition.
 
-`route_stops.stop_order` is `INT NOT NULL` and unique per route, but the target
-schema has no `CHECK (stop_order >= 1)`. A positive-value CHECK is a proposed
-improvement only; it has not been added or applied. Although MySQL enforces
-CHECK constraints starting with 8.0.16, the exact live MySQL version and
-existing live data/constraints remain **NOT VERIFIED**.
+The target `schema.sql` defines `CHECK (stop_order >= 1)` because route-stop
+order is a positive, 1-based sequence. This constraint applies only when
+creating the target table; it has not been applied to the live database.
+MySQL enforces CHECK constraints starting with 8.0.16, but the exact live
+server version and existing live data/constraints remain **NOT VERIFIED**.
 
 ## Completed work
 
@@ -61,10 +61,10 @@ existing live data/constraints remain **NOT VERIFIED**.
   has not defined a logical ETA key, so logical duplicates remain **NOT
   VERIFIED**.
 - Read-only verification files are prepared:
-  - [`verify_schema_readonly.sql`](./verify_schema_readonly.sql): seven
-    metadata SELECT checks covering schema presence/defaults, tables/engines,
-    columns, keys/foreign keys, indexes, CHECK constraints, and character sets
-    and collations.
+  - [`verify_schema_readonly.sql`](./verify_schema_readonly.sql): eight
+    read-only SELECT result sets covering MySQL version, schema
+    presence/defaults, tables/engines, columns, keys/foreign keys, indexes,
+    CHECK constraints, and character sets and collations.
   - [`verify_import_readiness.sql`](./verify_import_readiness.sql): five
     result sets for routes, stops, drivers, route stops, and schedules.
   - [`verify_routes.sql`](./verify_routes.sql),
@@ -72,15 +72,40 @@ existing live data/constraints remain **NOT VERIFIED**.
     [`verify_drivers.sql`](./verify_drivers.sql),
     [`verify_route_stops.sql`](./verify_route_stops.sql), and
     [`verify_schedules.sql`](./verify_schedules.sql): standalone checks.
+- The target schema and handoff documentation were reviewed statically:
+  foreign-key column types/signedness match their referenced keys; referenced
+  columns are primary or unique keys; all tables specify InnoDB; creation and
+  tracking timestamps are explicitly non-null; and parent-before-child
+  creation order is documented. This is a source review, not proof that the
+  live database matches.
+- A fresh schema install now explicitly requests `utf8mb4`. The server's
+  default collation is intentionally not hard-coded; review the deployed
+  collation and existing schema defaults with the read-only verifier.
+- [`README.md`](./README.md) now documents fresh-install steps, minimum MySQL
+  version, privilege separation, placeholder connection settings, SQLTools
+  usage, table columns/keys/indexes, dependency order, parameterized CRUD and
+  tracking queries, ETA storage boundaries, and unresolved contract questions.
+- [`test_crud.sql`](./test_crud.sql) prepares transactional fictional
+  fixtures and integrity probes for a fresh disposable MySQL instance. It
+  must not be run on a live/shared database. It has **NOT BEEN EXECUTED**;
+  an earlier SQLTools inspection showed `campusride_db` selected, but that
+  selection was not reconfirmed in this final pass and no SQLTools CRUD result
+  output was captured. No persistent seed data is provided.
 
 ## Live verification status
 
 **INCOMPLETE / NOT VERIFIED.** Prior SQLTools evidence showed the
 `CampusRide MySQL` connection active and one character-set/collation result
 grid containing 39 metadata rows. That grid is not a record count and does
-not prove that all seven schema checks passed. Other query results were not
-accessible or could not be tied to a successful check. No complete result
-evidence is available for the five import-readiness result sets.
+not prove that the schema verification checks passed. Other query results
+were not accessible or could not be tied to a successful check. No complete
+result evidence is available for the five import-readiness result sets.
+
+The current VS Code UI still shows `CampusRide MySQL` as active. The selected
+database was not reconfirmed in this final pass: user interaction interrupted
+the attempt to inspect the SQLTools pane. The read-only verifier was not run
+again. No live table, column, key, constraint, collation, or error result is
+claimed from that interruption.
 
 Consequently, live table and column definitions, keys, indexes, CHECK
 constraints, character sets/collations, and route/stop/driver/schedule
@@ -88,6 +113,28 @@ mappings are not fully confirmed. Live schema verification, mappings, data
 counts, and schedule conflict checks remain **NOT VERIFIED**. No live route,
 stop, route-stop, driver, bus, or schedule record counts are established by
 the available evidence.
+
+## Database package verification status
+
+- **DONE (static design review):** 15 target tables, key relationships,
+  compatible FK types, declared uniqueness/indexes, engine choices, charset
+  behavior, and MySQL CHECK-constraint requirement have been reviewed in the
+  SQL source and documented.
+- **DONE (package prepared):** fresh-install command, privilege guidance,
+  placeholder connection settings, SQLTools instructions, backend query
+  examples, tracking/ETA boundaries, and an isolated transactional CRUD test
+  script are included.
+- **NOT VERIFIED:** MySQL server version, live SQL execution,
+  schema installation, actual CRUD/constraint results, live metadata,
+  deployment collation, and SQLTools multi-statement compatibility.
+- **PENDING:** run `test_crud.sql` against a newly provisioned disposable
+  MySQL instance and retain the output; then have the backend/ML developers
+  agree on runtime API, authentication, settings, GPS retention, and ETA
+  prediction persistence contracts before considering any additional schema.
+- **BLOCKED (CSV import):** approved Option 2 remains in effect. Do not import
+  until authoritative route/physical-stop mappings and required live schema
+  verification are available. Driver/bus mappings remain unresolved, and the
+  source owner has not defined a logical ETA duplicate key.
 
 ## Missing mappings and source information
 
@@ -161,12 +208,12 @@ Those require separate explicit approval.
 
 ## GitHub handoff and submission status
 
-The database handoff was successfully pushed to GitHub on branch
-`database-development` in commit `86de694` (`database: document Option 2
-handoff and import blockers`). Offline validation is complete. Live database
+The original database handoff was pushed to GitHub on branch
+`database-development` in commit `86de694`; the latest pushed documentation
+update is commit `1fdc438`. Offline validation is complete. Live database
 verification and CSV import remain pending; import remains **BLOCKED / NOT
 READY** under approved Option 2 until authoritative mappings and required
-approvals are available. The GitHub push does not mean the assignment itself
+approvals are available. The GitHub pushes do not mean the assignment itself
 has been submitted.
 
 ## Existing Git work preserved

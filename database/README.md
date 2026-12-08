@@ -6,20 +6,116 @@ This folder contains the CampusRide database schema, read-only schema
 verification, and database-only import documentation and tooling.
 
 - `schema.sql` documents the target database structure.
-- `verify_schema_readonly.sql` reports live metadata for tables, columns,
-  constraints, indexes, and CHECK constraints. It does not assert that the
-  reported schema matches this design.
+- `verify_schema_readonly.sql` reports the MySQL server version and live
+  metadata for tables, columns, constraints, indexes, and CHECK constraints.
+  It does not assert that the reported schema matches this design.
 - `verify_import_readiness.sql` contains five read-only source-to-database
   mapping checks. `verify_routes.sql`, `verify_stops.sql`,
   `verify_drivers.sql`, `verify_route_stops.sql`, and `verify_schedules.sql`
   are standalone one-query copies for running those checks individually.
 - All verification SQL files are SELECT-only. They do not import CSV data or
   modify the database. No importer is included in this folder.
+- `test_crud.sql` is a transactional CRUD and constraint smoke test. It uses
+  fictional fixture values, rolls back fixture DML, and must only be run on a
+  fresh disposable MySQL instance.
 
-The four added tables use InnoDB and specify `utf8mb4`; no collation is
-specified. Verify the database collation before deployment. Do not infer the
-live table definition from this file. `CREATE TABLE IF NOT EXISTS` does not
-reconcile an already existing table with a changed definition.
+## Installation, configuration, and tests
+
+### Compatibility and fresh installation
+
+- MySQL **8.0.16 or later** is required. Earlier MySQL releases parse but do
+  not enforce `CHECK` constraints; this schema relies on them for positive
+  route-stop order and ETA field validation. MariaDB compatibility has not
+  been established.
+- All 15 tables use InnoDB. The database is created with the `utf8mb4`
+  character set. No collation is hard-coded: a fresh installation inherits
+  the MySQL server's default `utf8mb4` collation consistently across tables.
+  Review and record the selected collation for the deployment. If
+  `campusride_db` already exists, `CREATE DATABASE IF NOT EXISTS` does not
+  change its character set or collation.
+- `schema.sql` creates and selects `campusride_db`, then creates tables in
+  parent-before-child order. Apply it only to a new, empty database on the
+  intended local/development MySQL instance. `CREATE TABLE IF NOT EXISTS`
+  does not migrate or reconcile existing definitions.
+
+For SQLTools, create/select a connection to the intended **local disposable**
+MySQL server, with database `campusride_db`, host `127.0.0.1`, port `3306`,
+username supplied by the administrator, and password entered into the
+extension's secret storage/prompt. Open `database/schema.sql` and run the
+whole file using SQLTools' **Run Query** command. Confirm the active
+connection before execution. Do not use the test connection instructions on
+a production or shared server.
+
+Do not use a terminal, MySQL command-line client, Python database driver, or
+any connection outside SQLTools for this project workflow. The schema and test
+SQL are reviewed in this repository, but live schema or test execution requires
+a separately confirmed SQLTools connection and explicit approval for each
+database operation.
+
+### Privileges and application connection
+
+- Schema installation account: permission to create the database and tables,
+  indexes, and foreign keys (typically `CREATE` and `REFERENCES` privileges
+  as required by the MySQL deployment).
+- Runtime application account: grant only the needed `SELECT`, `INSERT`,
+  `UPDATE`, and `DELETE` privileges on `campusride_db` tables. Do not use the
+  setup account from the backend and do not grant runtime DDL unless a
+  separately reviewed migration process requires it.
+- Read-only verification needs visibility of `campusride_db` metadata in
+  `information_schema`; the account must have enough privileges to see the
+  schema objects being verified.
+- The backend developer should use configuration/environment placeholders,
+  not credentials committed to this repository:
+
+  | Setting | Placeholder / value |
+  | --- | --- |
+  | `DB_HOST` | `127.0.0.1` for local development; deployment host supplied by operator |
+  | `DB_PORT` | `3306` unless the operator configures another port |
+  | `DB_NAME` | `campusride_db` |
+  | `DB_USER` | deployment-provided least-privilege application account |
+  | `DB_PASSWORD` | read from environment/secret manager; never commit |
+  | Character set | `utf8mb4` |
+  | TLS | enable and validate certificates when required by deployment |
+
+Use the backend's maintained MySQL driver and parameterized statements. No
+driver, backend connection pool, API route, or ORM is implemented in this
+database folder.
+
+### Test procedure
+
+The test script creates a temporary stored procedure and performs writes,
+constraint probes, and deletes. Run it **only on a fresh disposable MySQL
+instance** (never the live/shared database). The test account needs ordinary CRUD permissions and
+`CREATE ROUTINE`/`ALTER ROUTINE` for the temporary procedure. After applying
+`schema.sql` to a separately confirmed disposable instance, open
+`database/test_crud.sql` in VS Code and run the whole file using SQLTools'
+**Run Query** command. Do not run it on the existing/shared
+`CampusRide MySQL` connection unless that connection has been explicitly
+approved as a fresh disposable test database.
+
+Expected output includes `PASS` for duplicate primary/unique values,
+`NOT NULL`, route-stop and ETA `CHECK` values, schedule/ETA uniqueness,
+invalid/deleted foreign-key parents, updated/deleted-row results, and zero
+demo rows after rollback. A MySQL error, missing PASS result, or nonzero fixture
+count is a failed test; retain the output and resolve it before handoff. Closing the connection before commit
+also rolls back the fixture transaction. A failed run may leave the temporary
+test procedure behind; rerunning the script removes that test-only routine
+first. Do not grant the test account access to shared or production systems.
+
+For SQLTools, connect only to the same disposable instance, open
+`database/test_crud.sql`, and use **Run Query** on the whole script only if the
+installed SQLTools MySQL driver supports the MySQL client `DELIMITER` command
+and multi-statement scripts. If SQLTools cannot execute the procedure safely,
+mark CRUD execution **PENDING**; do not substitute another database tool.
+To verify a deployed schema read-only, use a separately selected connection,
+open `database/verify_schema_readonly.sql`, and run the whole file; inspect
+all eight result sets. The import-readiness SQL files are also read-only but
+can reveal database mapping data, so run them only with authorization.
+
+No persistent seed script is included: the transactional test fixtures are
+fictional, clearly marked, and rolled back. This avoids leaving demo records
+in the target database or implying that unresolved CDGI source records have
+been mapped.
 
 ## Tables and relationships
 
@@ -45,6 +141,57 @@ Every foreign key in the four added tables explicitly uses
 `ON DELETE RESTRICT ON UPDATE RESTRICT`. Parent rows cannot be deleted or
 updated while referenced. The `eta_import_batches` table itself has no foreign
 key; its child relationship is `eta_training_observations.batch_id`.
+Foreign keys in the original eleven tables omit an action clause and therefore
+use InnoDB's default restrictive behavior (`NO ACTION`, equivalent to
+`RESTRICT` for these immediate checks). No relationship uses cascading
+deletes or updates.
+
+The table creation order and dependency graph are:
+
+1. Independent parents: `admins`, `students`, `drivers`, `buses`, `routes`,
+   `stops`, `eta_import_batches`.
+2. `route_stops` depends on `routes` and `stops`.
+3. `bus_assignments` depends on `buses`, `drivers`, and `routes`;
+   `student_transit_preferences` depends on `students` and optionally a
+   `(route_id, stop_id)` row in `route_stops`; `route_stop_schedules`
+   depends on `route_stops`.
+4. `trips` depends on `bus_assignments`; `notifications` optionally depends
+   on `students` and `admins`.
+5. `live_tracking` depends on `trips`; `eta_training_observations` depends on
+   `eta_import_batches`, `routes`, and `(route_id, stop_order)` in
+   `route_stops`.
+
+### Core table columns, keys, and indexes
+
+`NULL` means nullable; columns without a stated default have no explicit
+default. `AUTO_INCREMENT` columns are primary keys unless otherwise noted.
+
+| Table | Columns | Primary / foreign keys | Unique constraints and indexes |
+| --- | --- | --- | --- |
+| `admins` | `admin_id INT AUTO_INCREMENT`; `full_name VARCHAR(100) NOT NULL`; `email VARCHAR(150) NOT NULL`; `password_hash VARCHAR(255) NOT NULL`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `admin_id` | UNIQUE `email` |
+| `students` | `student_id INT AUTO_INCREMENT`; `roll_number VARCHAR(50) NOT NULL`; `full_name VARCHAR(100) NOT NULL`; `email VARCHAR(150) NULL`; `phone VARCHAR(15) NULL`; `department VARCHAR(100) NULL`; `year_of_study INT NULL`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `student_id` | UNIQUE `roll_number`; UNIQUE `email` |
+| `drivers` | `driver_id INT AUTO_INCREMENT`; `full_name VARCHAR(100) NOT NULL`; `phone VARCHAR(15) NOT NULL`; `license_number VARCHAR(50) NOT NULL`; `status VARCHAR(20) NULL DEFAULT 'Active'`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `driver_id` | UNIQUE `license_number` |
+| `buses` | `bus_id INT AUTO_INCREMENT`; `bus_number VARCHAR(30) NOT NULL`; `registration_number VARCHAR(30) NOT NULL`; `capacity INT NOT NULL`; `status VARCHAR(30) NULL DEFAULT 'Active'`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `bus_id` | UNIQUE `bus_number`; UNIQUE `registration_number` |
+| `routes` | `route_id INT AUTO_INCREMENT`; `route_name VARCHAR(100) NOT NULL`; `route_code VARCHAR(30) NOT NULL`; `start_location VARCHAR(150) NULL`; `end_location VARCHAR(150) NULL`; `status VARCHAR(30) NULL DEFAULT 'Active'`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `route_id` | UNIQUE `route_code` |
+| `stops` | `stop_id INT AUTO_INCREMENT`; `stop_name VARCHAR(100) NOT NULL`; `address VARCHAR(255) NULL`; `latitude DECIMAL(10,7) NULL`; `longitude DECIMAL(10,7) NULL`; `status VARCHAR(30) NULL DEFAULT 'Active'` | PK `stop_id` | No declared unique key or secondary index |
+| `route_stops` | `route_id INT NOT NULL`; `stop_id INT NOT NULL`; `stop_order INT NOT NULL`; `estimated_minutes INT NULL` | Composite PK `(route_id, stop_id)`; FKs to `routes(route_id)` and `stops(stop_id)` | UNIQUE `(route_id, stop_order)`; CHECK `stop_order >= 1` |
+| `bus_assignments` | `assignment_id INT AUTO_INCREMENT`; `bus_id INT NOT NULL`; `driver_id INT NOT NULL`; `route_id INT NOT NULL`; `assignment_date DATE NOT NULL`; `status VARCHAR(30) NULL DEFAULT 'Active'` | PK `assignment_id`; FKs to `buses`, `drivers`, `routes` | No declared unique key. InnoDB supplies indexes needed by the foreign keys where absent. |
+| `trips` | `trip_id INT AUTO_INCREMENT`; `assignment_id INT NOT NULL`; `start_time DATETIME NULL`; `end_time DATETIME NULL`; `trip_status VARCHAR(30) NULL DEFAULT 'Scheduled'` | PK `trip_id`; FK to `bus_assignments(assignment_id)` | No declared unique key; FK-supporting index |
+| `live_tracking` | `tracking_id BIGINT AUTO_INCREMENT`; `trip_id INT NOT NULL`; `latitude DECIMAL(10,7) NOT NULL`; `longitude DECIMAL(10,7) NOT NULL`; `speed DECIMAL(6,2) NULL`; `recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` | PK `tracking_id`; FK to `trips(trip_id)` | `idx_tracking_trip_time (trip_id, recorded_at)` |
+| `notifications` | `notification_id INT AUTO_INCREMENT`; `student_id INT NULL`; `admin_id INT NULL`; `title VARCHAR(150) NOT NULL`; `message TEXT NOT NULL`; `notification_type VARCHAR(50) NULL`; `created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP`; `read_at DATETIME NULL` | PK `notification_id`; optional FKs to `students(student_id)` and `admins(admin_id)` | No declared unique key; FK-supporting indexes |
+
+All FK column and referenced column types in the schema match, including
+integer signedness and composite-key order. Referenced columns are primary or
+unique keys. No cross-table ID type conversion is needed by this design.
+InnoDB creates supporting indexes for foreign keys when no suitable index
+exists; see `verify_schema_readonly.sql` to inspect the effective indexes on a
+live installation.
+
+The schema intentionally does not define business rules beyond its declared
+keys/checks. For example, stop names need not be unique, and no unique active
+bus/driver assignment rule, coordinate range, trip time ordering, notification
+recipient rule, or logical ETA duplicate key has been provided. Obtain the
+backend/product contract before adding such constraints.
 
 ## Column definitions
 
@@ -142,11 +289,207 @@ are supported by `route_stops` primary key `(route_id, stop_id)` and unique key
 
 ### Route-stop order constraint status
 
-`route_stops.stop_order` is `INT NOT NULL` and unique per route, but
-`schema.sql` does not define `CHECK (stop_order >= 1)`. A positive-value CHECK
-is a proposed improvement only; it has not been added or applied. MySQL
-enforces CHECK constraints starting with 8.0.16, but the exact live server
-version and existing live data/constraints remain **NOT VERIFIED**.
+The target `schema.sql` defines `CHECK (stop_order >= 1)` because route-stop
+order is a positive, 1-based sequence. This constraint applies only when
+creating the target table; it has not been applied to the live database.
+MySQL enforces CHECK constraints starting with 8.0.16, but the exact live
+server version and existing live data/constraints remain **NOT VERIFIED**.
+
+## Backend CRUD and operational contract
+
+Use prepared parameters (`?` below is the driver's placeholder syntax) and
+return generated IDs from insert calls. Keep parent/child writes in a
+transaction when they form one operation. Handle duplicate-key errors,
+foreign-key violations, missing-row updates/deletes, and connection failures
+explicitly in the backend.
+
+```sql
+-- Create or update a bus using a resolved, validated ID.
+INSERT INTO buses (bus_number, registration_number, capacity)
+VALUES (?, ?, ?);
+
+UPDATE buses
+SET bus_number = ?, registration_number = ?, capacity = ?, status = ?
+WHERE bus_id = ?;
+
+-- Assign/reassign an existing driver and bus to an existing route.
+INSERT INTO bus_assignments (bus_id, driver_id, route_id, assignment_date)
+VALUES (?, ?, ?, ?);
+
+UPDATE bus_assignments
+SET bus_id = ?, driver_id = ?, route_id = ?, assignment_date = ?, status = ?
+WHERE assignment_id = ?;
+
+-- Create a route; use the driver's insert ID for subsequent child rows.
+INSERT INTO routes (route_name, route_code, start_location, end_location)
+VALUES (?, ?, ?, ?);
+
+-- Create a stop and attach it to the route at a unique 1-based position.
+INSERT INTO stops (stop_name, address, latitude, longitude)
+VALUES (?, ?, ?, ?);
+
+INSERT INTO route_stops (route_id, stop_id, stop_order, estimated_minutes)
+VALUES (?, ?, ?, ?);
+
+-- Change a route's stop sequence without conflicting with current unique
+-- (route_id, stop_order) values. For a reorder, use collision-free temporary
+-- positions and perform the full change in a transaction.
+UPDATE route_stops
+SET stop_order = ?, estimated_minutes = ?
+WHERE route_id = ? AND stop_id = ?;
+
+-- Read an ordered route with its stops.
+SELECT r.route_id, r.route_code, r.route_name, rs.stop_order,
+       s.stop_id, s.stop_name, rs.estimated_minutes
+FROM routes AS r
+JOIN route_stops AS rs ON rs.route_id = r.route_id
+JOIN stops AS s ON s.stop_id = rs.stop_id
+WHERE r.route_id = ?
+ORDER BY rs.stop_order;
+
+-- Create or update the schedule for a route stop and schedule kind.
+INSERT INTO route_stop_schedules (route_id, stop_id, schedule_kind, scheduled_time)
+VALUES (?, ?, ?, ?);
+
+UPDATE route_stop_schedules
+SET scheduled_time = ?
+WHERE route_id = ? AND stop_id = ? AND schedule_kind = ?;
+
+-- Start a trip for an existing assignment; update status/times as it progresses.
+INSERT INTO trips (assignment_id, start_time, trip_status)
+VALUES (?, ?, ?);
+
+UPDATE trips
+SET end_time = ?, trip_status = ?
+WHERE trip_id = ?;
+
+-- Update a location sample for an existing trip.
+INSERT INTO live_tracking (trip_id, latitude, longitude, speed, recorded_at)
+VALUES (?, ?, ?, ?, UTC_TIMESTAMP());
+
+-- Retrieve recent GPS history for a resolved trip.
+SELECT tracking_id, latitude, longitude, speed, recorded_at
+FROM live_tracking
+WHERE trip_id = ?
+ORDER BY recorded_at DESC, tracking_id DESC
+LIMIT ?;
+
+-- Retrieve the most recent GPS point for each active trip.
+-- Supply the backend-approved assignment/trip status values as parameters.
+WITH active_trips AS (
+    SELECT ba.bus_id, ba.assignment_id, t.trip_id
+    FROM bus_assignments AS ba
+    JOIN trips AS t ON t.assignment_id = ba.assignment_id
+    WHERE ba.status = ?
+      AND t.trip_status = ?
+), ranked_tracking AS (
+    SELECT at.bus_id, at.assignment_id, at.trip_id,
+           lt.latitude, lt.longitude, lt.speed, lt.recorded_at,
+           ROW_NUMBER() OVER (
+               PARTITION BY at.trip_id
+               ORDER BY lt.recorded_at DESC, lt.tracking_id DESC
+           ) AS location_rank
+    FROM active_trips AS at
+    JOIN live_tracking AS lt ON lt.trip_id = at.trip_id
+)
+SELECT bus_id, assignment_id, trip_id, latitude, longitude, speed, recorded_at
+FROM ranked_tracking
+WHERE location_rank = 1;
+
+-- Update a student's stored preference.
+UPDATE student_transit_preferences
+SET preferred_route_id = ?, boarding_stop_id = ?,
+    alert_window_minutes = ?, updated_at = CURRENT_TIMESTAMP
+WHERE student_id = ?;
+
+-- Create a notification and mark it read later.
+INSERT INTO notifications (student_id, admin_id, title, message, notification_type)
+VALUES (?, ?, ?, ?, ?);
+
+SELECT notification_id, title, message, notification_type, created_at, read_at
+FROM notifications
+WHERE student_id = ?
+ORDER BY created_at DESC, notification_id DESC
+LIMIT ?;
+
+UPDATE notifications
+SET read_at = CURRENT_TIMESTAMP
+WHERE notification_id = ?;
+
+-- Delete only by a resolved primary key; FK-referenced parents are restricted.
+DELETE FROM notifications WHERE notification_id = ?;
+```
+
+`UTC_TIMESTAMP()` is an example of a UTC timestamp policy; the backend should
+standardize connection/session time zones before persisting timestamps.
+`live_tracking` stores trip-linked coordinates, optional speed, and a timestamp
+with an index on `(trip_id, recorded_at)`. Retention, sampling rate,
+partitioning, and coordinate validation are not specified by the current
+contract.
+
+The latest-location query returns one row per trip satisfying the supplied
+status values, not necessarily one row per bus. The schema does not enforce a
+single active assignment or trip per bus, and `status`/`trip_status` values are
+not constrained to approved vocabularies. The backend/product owner must agree
+on active-status values and any one-active-trip rule before promising one
+current location per bus.
+
+`eta_import_batches` and `eta_training_observations` store import provenance
+and training observations, respectively. They do not store model versions,
+runtime ETA predictions, prediction confidence, or prediction request/result
+records. The backend and ML developers must define whether runtime results
+need persistence and agree on fields, keys, retention, and transactions before
+adding schema.
+
+### Dynamic backend responsibilities
+
+The backend developer should replace hardcoded frontend data with database-backed
+reads and mutations. The database contract supports the following operations
+only once the corresponding API/authentication requirements are implemented:
+
+- **Authentication and authorization:** load roles and identity relationships
+  from `admins`, `students`, and `drivers`; authenticate passwords outside the
+  schema using the backend's password-hash mechanism; never expose
+  `password_hash`; enforce role-based access before CRUD or live-trip actions.
+- **Students:** create/read/update student profiles and create/read/update
+  `student_transit_preferences`. Resolve a preference route/stop pair through
+  the existing `route_stops` relationship, not by display-name guesses.
+- **Drivers and buses:** manage the `drivers`, `buses`, and
+  `bus_assignments` tables; assignment changes require a valid bus, driver,
+  route, and assignment date.
+- **Routes and stops:** fetch ordered routes through `route_stops`, including
+  `stop_order` and optional `estimated_minutes`. Create/edit route-stop links
+  only with resolved IDs and preserve the unique route/stop and route/order
+  relationships.
+- **Schedules:** fetch and update `route_stop_schedules` by resolved route,
+  stop, and `schedule_kind`; use `MorningPickup` and `EveningDropoff` exactly
+  as the ENUM defines.
+- **Trips:** create/update `trips` under a valid `bus_assignments` row;
+  record start/end times and status according to the agreed backend contract.
+- **Live tracking:** insert `live_tracking` rows for an existing trip using
+  a validated coordinate/timestamp policy and fetch recent points by
+  `(trip_id, recorded_at)`.
+- **Notifications:** create/read notifications with optional, validated
+  student or admin recipients and explicit read/unread updates.
+- **ETA/ML:** import approved observations as a batch plus child observations
+  only after mappings and source validation pass. Runtime prediction APIs can
+  read the relevant database entities and training tables, but the database
+  schema does not currently define a runtime prediction-result table or model
+  lifecycle.
+
+The backend should use parameterized queries, least-privilege database users,
+transactions for multi-row operations, and explicit handling for duplicate
+keys, foreign-key violations, missing rows, invalid CHECK values, and database
+connection failures. API field names and units must match the database contract;
+do not silently convert source route codes or stop names into database IDs.
+
+The frontend settings payload has no implemented API/database contract.
+`student_transit_preferences` can store selected route/stop IDs, shift,
+numeric alert window, and notification preferences, but frontend labels/IDs
+and units must first be mapped to database IDs and agreed types. The payload's
+avatar URL and fleet settings (GPS interval, geofence radius, speed limit)
+have no matching columns; do not add them without an approved persistence
+requirement.
 
 ## CSV import mappings and offline verification
 
@@ -290,9 +633,9 @@ Do not import data while these blockers remain.
 
 ## Handoff and submission status
 
-The GitHub database handoff was pushed to branch `database-development` in
-commit `86de694` (`database: document Option 2 handoff and import blockers`).
-This confirms the handoff was pushed; it does not claim that the assignment was
+The original GitHub database handoff was pushed to branch
+`database-development` in commit `86de694`; the latest pushed documentation
+update is commit `1fdc438`. These pushes do not claim that the assignment was
 submitted. Offline validation is complete, while live verification and CSV
 import remain pending. Import remains **BLOCKED / NOT READY** under approved
 Option 2 until authoritative mappings and required approvals are available.

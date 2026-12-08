@@ -2,6 +2,10 @@
 -- Target database: campusride_db
 -- All executable statements are SELECT-only metadata queries.
 
+-- MySQL version (required to assess CHECK-constraint enforcement)
+SELECT VERSION() AS mysql_version,
+       @@version_comment AS version_comment;
+
 -- 0. Target schema presence and defaults
 SELECT expected.schema_name,
        CASE

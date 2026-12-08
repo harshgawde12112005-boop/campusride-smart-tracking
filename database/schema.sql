@@ -3,7 +3,8 @@
 -- CAMPUSRIDE DATABASE
 -- ==========================================
 
-CREATE DATABASE IF NOT EXISTS campusride_db;
+CREATE DATABASE IF NOT EXISTS campusride_db
+    CHARACTER SET utf8mb4;
 
 USE campusride_db;
 
@@ -13,7 +14,7 @@ CREATE TABLE IF NOT EXISTS admins (
     full_name VARCHAR(100) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 -- 2. STUDENTS TABLE
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS students (
     phone VARCHAR(15),
     department VARCHAR(100),
     year_of_study INT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 -- 3. DRIVERS TABLE
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS drivers (
     phone VARCHAR(15) NOT NULL,
     license_number VARCHAR(50) NOT NULL UNIQUE,
     status VARCHAR(20) DEFAULT 'Active',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 -- 4. BUSES TABLE
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS buses (
     registration_number VARCHAR(30) NOT NULL UNIQUE,
     capacity INT NOT NULL,
     status VARCHAR(30) DEFAULT 'Active',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 -- 5. ROUTES TABLE
@@ -56,7 +57,7 @@ CREATE TABLE IF NOT EXISTS routes (
     start_location VARCHAR(150),
     end_location VARCHAR(150),
     status VARCHAR(30) DEFAULT 'Active',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
 -- 6. STOPS TABLE
@@ -78,6 +79,8 @@ CREATE TABLE IF NOT EXISTS route_stops (
     estimated_minutes INT,
     PRIMARY KEY (route_id, stop_id),
     UNIQUE (route_id, stop_order),
+    CONSTRAINT chk_route_stops_stop_order_positive
+        CHECK (stop_order >= 1),
     FOREIGN KEY (route_id) REFERENCES routes(route_id),
     FOREIGN KEY (stop_id) REFERENCES stops(stop_id)
 ) ENGINE=InnoDB;
@@ -113,7 +116,7 @@ CREATE TABLE IF NOT EXISTS live_tracking (
     latitude DECIMAL(10,7) NOT NULL,
     longitude DECIMAL(10,7) NOT NULL,
     speed DECIMAL(6,2),
-    recorded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (trip_id) REFERENCES trips(trip_id),
     INDEX idx_tracking_trip_time (trip_id, recorded_at)
 ) ENGINE=InnoDB;
@@ -126,7 +129,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     title VARCHAR(150) NOT NULL,
     message TEXT NOT NULL,
     notification_type VARCHAR(50),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at DATETIME,
     FOREIGN KEY (student_id) REFERENCES students(student_id),
     FOREIGN KEY (admin_id) REFERENCES admins(admin_id)
