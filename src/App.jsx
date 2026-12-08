@@ -3,6 +3,7 @@ import Login from "./components/login/login.jsx";
 import StudentDashboard from "./components/student/StudentDashboard";
 import AdminDashboard from "./components/admin/AdminDashboard";
 import DriverDashboard from "./components/driver/DriverDashboard";
+import { apiFetch, setAuthToken } from "./utils/apiClient";
 
 const STORAGE_KEY = "campusride_user";
 
@@ -175,6 +176,8 @@ function App() {
   };
 
   const handleLogout = () => {
+    apiFetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+    setAuthToken("");
     setUser(null);
     saveStoredUser(null);
     window.history.pushState(

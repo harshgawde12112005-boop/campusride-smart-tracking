@@ -296,6 +296,7 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
   const [routesList, setRoutesList] = useState(CDGI_ROUTES);
   const [selectedBus, setSelectedBus] = useState(1);
   const [selectedRouteId, setSelectedRouteId] = useState(1);
+  const [liveEta, setLiveEta] = useState(null);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [zoom, setZoom] = useState(1);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -312,10 +313,54 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
         }
       })
       .catch(() => null);
+    fetch('/api/buses')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.buses) && data.buses.length > 0) {
+          setBuses(
+            data.buses.slice(0, 6).map((b, i) => ({
+              id: b.id,
+              name: b.route || `Route ${i + 1}`,
+              busNo: b.number,
+              route: `${b.origin || 'City'} → ${b.destination || 'CDGI'}`,
+              nextStop: b.location || 'CDGI Main Gate',
+              eta: 2 + (i * 3),
+              etaTime: b.time || '08:10 AM',
+              status: b.status || 'On Time',
+              x: 440,
+              y: 280,
+              color: i === 0 ? 'green' : i === 1 ? 'blue' : 'orange',
+              stops: [b.origin || 'City', b.location || 'Midway', b.destination || 'CDGI Main Gate'],
+              times: ['8:10 AM', '9:20 AM', '11:30 AM']
+            }))
+          );
+        }
+      })
+      .catch(() => null);
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadEta = () => {
+      fetch(`/api/eta/${selectedRouteId}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (active && data?.ok) {
+            setLiveEta(data);
+          }
+        })
+        .catch(() => null);
+    };
+    loadEta();
+    const etaTimer = setInterval(loadEta, 8000);
+    return () => {
+      active = false;
+      clearInterval(etaTimer);
+    };
+  }, [selectedRouteId]);
 
   useEffect(() => {
     let active = true;
@@ -619,15 +664,17 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                     </div>
                     <span className="stat-label">Next Bus</span>
                   </div>
-                  <h3 className="stat-main-title">{activeBus.name}</h3>
-                  <p className="stat-subtext">Arriving at your stop</p>
+                  <h3 className="stat-main-title">{liveEta?.routeName || activeBus.name}</h3>
+                  <p className="stat-subtext">
+                    {liveEta ? `${liveEta.busNumber} • ${liveEta.currentLocation}` : 'Arriving at your stop'}
+                  </p>
                   <div className="stat-action-row">
                     <button
                       type="button"
                       className="pill-action-btn mint-pill"
                       onClick={() => go("Live Tracking")}
                     >
-                      <span>{activeBus.eta} mins</span>
+                      <span>{liveEta?.etaMinutes ?? activeBus.eta} mins</span>
                       <ChevronRight size={13} />
                     </button>
                   </div>

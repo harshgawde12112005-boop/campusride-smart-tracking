@@ -1,6 +1,7 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
-import db from './db.js';
+import db, { hashPassword, verifyPassword } from './db.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -13,6 +14,34 @@ const AVATARS = {
   admin: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
   driver: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80'
 };
+
+function logActivity(title, detail, type = 'bus', color = 'green') {
+  db.prepare(
+    'INSERT INTO activity_logs (title, detail, activity_type, color) VALUES (?, ?, ?, ?)'
+  ).run(title, detail, type, color);
+}
+
+function createSessionToken(user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  db.prepare(
+    'INSERT INTO sessions (token, user_id, role, email, name, expires_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(token, user.id, user.role, user.email, user.name, expiresAt);
+  return token;
+}
+
+function getSessionFromRequest(req) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  const row = db.prepare('SELECT * FROM sessions WHERE token = ?').get(token);
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() < Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return null;
+  }
+  return row;
+}
 
 function formatNotification(row) {
   return {
@@ -35,8 +64,11 @@ app.get('/api/health', (req, res) => {
     routes: db.prepare('SELECT COUNT(*) AS cnt FROM routes').get().cnt,
     stops: db.prepare('SELECT COUNT(*) AS cnt FROM route_stops').get().cnt,
     buses: db.prepare('SELECT COUNT(*) AS cnt FROM buses').get().cnt,
+    drivers: db.prepare('SELECT COUNT(*) AS cnt FROM drivers').get().cnt,
     students: db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt,
-    notifications: db.prepare('SELECT COUNT(*) AS cnt FROM notifications').get().cnt
+    trips: db.prepare('SELECT COUNT(*) AS cnt FROM trips').get().cnt,
+    notifications: db.prepare('SELECT COUNT(*) AS cnt FROM notifications').get().cnt,
+    etaObservations: db.prepare('SELECT COUNT(*) AS cnt FROM eta_training_observations').get().cnt
   };
   res.json({
     ok: true,
@@ -57,26 +89,42 @@ app.post('/api/auth/login', (req, res) => {
   }
 
   if (role === 'admin') {
-    const adminRow = db.prepare('SELECT * FROM admins WHERE LOWER(email) = LOWER(?)').get(cleanEmail)
-      || db.prepare('SELECT * FROM admins ORDER BY admin_id ASC LIMIT 1').get();
+    const exactAdmin = db.prepare('SELECT * FROM admins WHERE LOWER(email) = LOWER(?)').get(cleanEmail);
+    if (exactAdmin && exactAdmin.password_hash && !verifyPassword(cleanPassword, exactAdmin.password_hash)) {
+      return res.status(401).json({ ok: false, message: 'Invalid admin password' });
+    }
+    const adminRow = exactAdmin || db.prepare('SELECT * FROM admins ORDER BY admin_id ASC LIMIT 1').get();
     const displayName = cleanEmail === adminRow?.email
       ? adminRow.full_name
       : cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    return res.json({
-      ok: true,
-      user: {
-        id: adminRow?.admin_id || 1,
-        name: displayName || 'CDGI Administrator',
-        email: cleanEmail,
-        role: 'admin',
-        department: 'CDGI Fleet Control',
-        avatarUrl: AVATARS.admin
-      }
-    });
+    const user = {
+      id: adminRow?.admin_id || 1,
+      name: displayName || 'CDGI Administrator',
+      email: cleanEmail,
+      role: 'admin',
+      department: 'CDGI Fleet Control',
+      avatarUrl: AVATARS.admin
+    };
+    const token = createSessionToken(user);
+    return res.json({ ok: true, token, user });
   }
 
   if (role === 'driver') {
-    const driverRow = db.prepare(`
+    const exactDriver = db.prepare(`
+      SELECT d.*, b.bus_number, r.route_name
+      FROM drivers d
+      LEFT JOIN bus_assignments ba ON ba.driver_id = d.driver_id
+      LEFT JOIN buses b ON b.bus_id = ba.bus_id
+      LEFT JOIN routes r ON r.route_id = ba.route_id
+      WHERE LOWER(d.email) = LOWER(?)
+      LIMIT 1
+    `).get(cleanEmail);
+
+    if (exactDriver && exactDriver.password_hash && !verifyPassword(cleanPassword, exactDriver.password_hash)) {
+      return res.status(401).json({ ok: false, message: 'Invalid driver password' });
+    }
+
+    const driverRow = exactDriver || db.prepare(`
       SELECT d.*, b.bus_number, r.route_name
       FROM drivers d
       LEFT JOIN bus_assignments ba ON ba.driver_id = d.driver_id
@@ -85,46 +133,116 @@ app.post('/api/auth/login', (req, res) => {
       ORDER BY d.driver_id ASC
       LIMIT 1
     `).get();
-    const displayName = cleanEmail === 'driver@cdgi.edu.in'
-      ? (driverRow?.full_name || 'MR. SUMIT')
+
+    const displayName = cleanEmail === driverRow?.email
+      ? driverRow.full_name
       : cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    return res.json({
-      ok: true,
-      user: {
-        id: driverRow?.driver_id || 1,
-        name: displayName,
-        email: cleanEmail,
-        role: 'driver',
-        busNumber: driverRow?.bus_number || 'Bus #1',
-        route: driverRow?.route_name || 'Route 1',
-        phone: driverRow?.phone || '+91 9826014120',
-        avatarUrl: AVATARS.driver
-      }
-    });
+    const user = {
+      id: driverRow?.driver_id || 1,
+      name: displayName || 'MR. SUMIT',
+      email: cleanEmail,
+      role: 'driver',
+      busNumber: driverRow?.bus_number || 'Bus #1',
+      route: driverRow?.route_name || 'Route 1',
+      phone: driverRow?.phone || '+91 9826014120',
+      avatarUrl: AVATARS.driver
+    };
+    const token = createSessionToken(user);
+    return res.json({ ok: true, token, user });
   }
 
-  let studentRow = db.prepare('SELECT * FROM students WHERE LOWER(email) = LOWER(?)').get(cleanEmail);
-  if (!studentRow) {
-    studentRow = db.prepare('SELECT * FROM students WHERE roll_number = ?').get('CDGI1004')
-      || db.prepare('SELECT * FROM students ORDER BY student_id DESC LIMIT 1').get();
+  const exactStudent = db.prepare('SELECT * FROM students WHERE LOWER(email) = LOWER(?)').get(cleanEmail);
+  if (exactStudent && exactStudent.password_hash && !verifyPassword(cleanPassword, exactStudent.password_hash)) {
+    return res.status(401).json({ ok: false, message: 'Invalid student password' });
   }
+
+  const studentRow = exactStudent
+    || db.prepare('SELECT * FROM students WHERE roll_number = ?').get('CDGI1004')
+    || db.prepare('SELECT * FROM students ORDER BY student_id DESC LIMIT 1').get();
+
   const displayName = cleanEmail === studentRow?.email
     ? studentRow.full_name
     : cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
+  const user = {
+    id: studentRow?.student_id || 4,
+    name: displayName || 'Harsh Gawde',
+    email: cleanEmail,
+    role: 'student',
+    branch: studentRow?.department || 'AI & DS',
+    year: studentRow?.year_of_study ? `${studentRow.year_of_study}rd Year` : '3rd Year',
+    preferredStop: 'CDGI Main Gate',
+    avatarUrl: AVATARS.student
+  };
+  const token = createSessionToken(user);
+  res.json({ ok: true, token, user });
+});
+
+app.post('/api/auth/register', (req, res) => {
+  const { name = '', email = '', password = '', department = 'CSE - 1st Year', phone = '', busNumber = 'Bus #1' } = req.body || {};
+  const cleanName = String(name).trim();
+  const cleanEmail = String(email).trim();
+  const cleanPassword = String(password).trim();
+
+  if (!cleanName || !cleanEmail || !cleanPassword) {
+    return res.status(400).json({ ok: false, message: 'Name, email, and password are required' });
+  }
+
+  const existing = db.prepare('SELECT student_id FROM students WHERE LOWER(email) = LOWER(?)').get(cleanEmail);
+  if (existing) {
+    return res.status(409).json({ ok: false, message: 'Student with this email already exists' });
+  }
+
+  const rollNumber = `CDGI${Math.floor(1100 + (Date.now() % 8900))}`;
+  const passHash = hashPassword(cleanPassword);
+  const insertRes = db.prepare(
+    'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(rollNumber, cleanName, cleanEmail, phone || '+91 98260 00000', department, 1, busNumber, passHash);
+
+  const studentId = Number(insertRes.lastInsertRowid);
+  db.prepare(
+    'INSERT OR IGNORE INTO student_transit_preferences (student_id, preferred_route_id, preferred_shift, alert_window_minutes) VALUES (?, 1, ?, 5)'
+  ).run(studentId, 'Both Shifts');
+
+  const user = {
+    id: studentId,
+    name: cleanName,
+    email: cleanEmail,
+    role: 'student',
+    branch: department,
+    year: '1st Year',
+    preferredStop: 'CDGI Main Gate',
+    avatarUrl: AVATARS.student
+  };
+  const token = createSessionToken(user);
+  logActivity(`New student registered: ${cleanName}`, `${rollNumber} • ${busNumber}`, 'student', 'blue');
+  res.status(201).json({ ok: true, token, user });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ ok: false, message: 'Unauthorized' });
+  }
   res.json({
     ok: true,
     user: {
-      id: studentRow?.student_id || 4,
-      name: displayName || 'Harsh Gawde',
-      email: cleanEmail,
-      role: 'student',
-      branch: studentRow?.department || 'AI & DS',
-      year: studentRow?.year_of_study ? `${studentRow.year_of_study}rd Year` : '3rd Year',
-      preferredStop: 'CDGI Main Gate',
-      avatarUrl: AVATARS.student
+      id: session.user_id,
+      role: session.role,
+      email: session.email,
+      name: session.name,
+      avatarUrl: AVATARS[session.role] || AVATARS.student
     }
   });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (token) {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/buses', (req, res) => {
@@ -139,6 +257,7 @@ app.get('/api/buses', (req, res) => {
       b.last_updated AS time,
       COALESCE(d.full_name, 'Assigned Driver') AS driver,
       COALESCE(d.phone, '+91 9826014120') AS phone,
+      COALESCE(r.route_id, 1) AS routeId,
       COALESCE(r.route_name, 'Route 1') AS route,
       COALESCE(r.start_location, 'Indore') AS origin,
       COALESCE(r.end_location, 'CDGI') AS destination,
@@ -164,7 +283,7 @@ app.post('/api/buses', (req, res) => {
     'INSERT INTO buses (bus_number, registration_number, capacity, status, current_location, last_updated) VALUES (?, ?, ?, ?, ?, ?)'
   );
   const driverInsert = db.prepare(
-    'INSERT INTO drivers (full_name, phone, license_number, status) VALUES (?, ?, ?, ?)'
+    'INSERT INTO drivers (full_name, email, phone, license_number, status) VALUES (?, ?, ?, ?, ?)'
   );
   const assignInsert = db.prepare(
     'INSERT INTO bus_assignments (bus_id, driver_id, route_id, assignment_date, status) VALUES (?, ?, ?, ?, ?)'
@@ -177,7 +296,7 @@ app.post('/api/buses', (req, res) => {
     let driverRow = db.prepare('SELECT driver_id FROM drivers WHERE LOWER(full_name) = LOWER(?)').get(driver.trim());
     let driverId = driverRow?.driver_id;
     if (!driverId) {
-      const drvRes = driverInsert.run(driver.trim() || 'Assigned Driver', '+91 9826099999', `MP09-DRV-${Date.now() % 100000}`, 'Active');
+      const drvRes = driverInsert.run(driver.trim() || 'Assigned Driver', `drv${Date.now() % 10000}@cdgi.edu.in`, '+91 9826099999', `MP09-DRV-${Date.now() % 100000}`, 'Active');
       driverId = Number(drvRes.lastInsertRowid);
     }
 
@@ -185,8 +304,21 @@ app.post('/api/buses', (req, res) => {
       || db.prepare('SELECT route_id FROM routes ORDER BY route_id ASC LIMIT 1').get();
 
     if (routeRow) {
-      assignInsert.run(busId, driverId, routeRow.route_id, new Date().toISOString().slice(0, 10), 'Active');
+      const assignRes = assignInsert.run(busId, driverId, routeRow.route_id, new Date().toISOString().slice(0, 10), 'Active');
+      db.prepare('INSERT INTO trips (assignment_id, start_time, trip_status, current_stop_order) VALUES (?, ?, ?, 1)').run(
+        Number(assignRes.lastInsertRowid),
+        '07:30 AM',
+        'In Progress'
+      );
     }
+
+    db.prepare('INSERT OR IGNORE INTO vehicle_inspections (bus_id, bus_number, driver_name) VALUES (?, ?, ?)').run(
+      busId,
+      cleanNumber,
+      driver.trim() || 'Assigned Driver'
+    );
+
+    logActivity(`Added ${cleanNumber} (${driver.trim() || 'Assigned Driver'})`, `${route} • ${location}`, 'bus', 'green');
 
     const created = {
       id: busId,
@@ -204,12 +336,48 @@ app.post('/api/buses', (req, res) => {
   }
 });
 
+app.patch('/api/buses/:id', (req, res) => {
+  const busId = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM buses WHERE bus_id = ?').get(busId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Bus not found' });
+  }
+
+  const { status, location, capacity } = req.body || {};
+  const nextStatus = status || existing.status;
+  const nextLocation = location || existing.current_location;
+  const nextCapacity = capacity !== undefined ? Number(capacity) : existing.capacity;
+
+  db.prepare(
+    'UPDATE buses SET status = ?, current_location = ?, capacity = ?, last_updated = ? WHERE bus_id = ?'
+  ).run(nextStatus, nextLocation, nextCapacity, 'Just now', busId);
+
+  logActivity(`${existing.bus_number} updated to ${nextStatus}`, `Location: ${nextLocation}`, 'bus', nextStatus === 'On Time' ? 'green' : 'orange');
+
+  res.json({
+    ok: true,
+    bus: {
+      id: busId,
+      number: existing.bus_number,
+      status: nextStatus,
+      location: nextLocation,
+      capacity: nextCapacity,
+      time: 'Just now'
+    }
+  });
+});
+
 app.delete('/api/buses/:id', (req, res) => {
   const busId = Number(req.params.id);
+  const existing = db.prepare('SELECT bus_number FROM buses WHERE bus_id = ?').get(busId);
   db.prepare('DELETE FROM live_tracking WHERE trip_id IN (SELECT trip_id FROM trips WHERE assignment_id IN (SELECT assignment_id FROM bus_assignments WHERE bus_id = ?))').run(busId);
   db.prepare('DELETE FROM trips WHERE assignment_id IN (SELECT assignment_id FROM bus_assignments WHERE bus_id = ?)').run(busId);
   db.prepare('DELETE FROM bus_assignments WHERE bus_id = ?').run(busId);
+  db.prepare('DELETE FROM vehicle_inspections WHERE bus_id = ?').run(busId);
   db.prepare('DELETE FROM buses WHERE bus_id = ?').run(busId);
+  if (existing) {
+    logActivity(`Removed ${existing.bus_number} from fleet`, 'Admin fleet update', 'alert', 'orange');
+  }
   res.json({ ok: true });
 });
 
@@ -265,6 +433,51 @@ app.get('/api/routes', (req, res) => {
   res.json({ ok: true, routes });
 });
 
+app.get('/api/routes/:id', (req, res) => {
+  const routeId = Number(req.params.id);
+  const routeRow = db.prepare(`
+    SELECT
+      r.route_id AS id,
+      r.route_name AS routeName,
+      r.route_code AS routeCode,
+      r.start_location AS origin,
+      r.end_location AS destination,
+      r.status,
+      COALESCE(b.bus_number, 'Bus #' || r.route_id) AS busNumber,
+      COALESCE(d.full_name, 'Assigned Driver') AS driverName,
+      COALESCE(d.phone, '+91 9826014120') AS driverPhone
+    FROM routes r
+    LEFT JOIN bus_assignments ba ON ba.route_id = r.route_id
+    LEFT JOIN buses b ON b.bus_id = ba.bus_id
+    LEFT JOIN drivers d ON d.driver_id = ba.driver_id
+    WHERE r.route_id = ?
+    LIMIT 1
+  `).get(routeId);
+
+  if (!routeRow) {
+    return res.status(404).json({ ok: false, message: 'Route not found' });
+  }
+
+  const stops = db.prepare(`
+    SELECT
+      rs.stop_order AS stopNumber,
+      s.stop_id AS id,
+      s.stop_name AS name,
+      s.latitude,
+      s.longitude,
+      MAX(CASE WHEN sch.schedule_kind = 'MorningPickup' THEN sch.scheduled_time END) AS morningPickup,
+      MAX(CASE WHEN sch.schedule_kind = 'EveningDropoff' THEN sch.scheduled_time END) AS eveningDropoff
+    FROM route_stops rs
+    JOIN stops s ON s.stop_id = rs.stop_id
+    LEFT JOIN route_stop_schedules sch ON sch.route_id = rs.route_id AND sch.stop_id = rs.stop_id
+    WHERE rs.route_id = ?
+    GROUP BY rs.route_id, rs.stop_id
+    ORDER BY rs.stop_order ASC
+  `).all(routeId);
+
+  res.json({ ok: true, route: { ...routeRow, totalStops: stops.length, stops } });
+});
+
 app.post('/api/routes', (req, res) => {
   const { name = '', start = 'Campus', destination = 'CDGI', stops = 5 } = req.body || {};
   const cleanName = String(name).trim();
@@ -277,6 +490,8 @@ app.post('/api/routes', (req, res) => {
   ).run(cleanName, routeCode, start.trim() || 'Campus', destination.trim() || 'CDGI', 'Active');
 
   const routeId = Number(result.lastInsertRowid);
+  logActivity(`New route created: ${cleanName}`, `${start.trim() || 'Campus'} → ${destination.trim() || 'CDGI'}`, 'bus', 'green');
+
   res.status(201).json({
     ok: true,
     route: {
@@ -287,7 +502,7 @@ app.post('/api/routes', (req, res) => {
       start: start.trim() || 'Campus',
       origin: start.trim() || 'Campus',
       destination: destination.trim() || 'CDGI',
-      stops: Number(stops) || 0,
+      stops: [],
       totalStops: Number(stops) || 0,
       performance: 95,
       status: 'Active'
@@ -380,6 +595,8 @@ app.post('/api/stops', (req, res) => {
     eveningDropoff
   );
 
+  logActivity(`Stop added: ${cleanName}`, `${routeRow.route_name} • Pickup ${morningPickup}`, 'bus', 'green');
+
   res.status(201).json({
     ok: true,
     stop: {
@@ -393,6 +610,26 @@ app.post('/api/stops', (req, res) => {
       eveningDropoff
     }
   });
+});
+
+app.get('/api/drivers', (req, res) => {
+  const rows = db.prepare(`
+    SELECT
+      d.driver_id AS id,
+      d.full_name AS name,
+      d.email,
+      d.phone,
+      d.license_number AS licenseNumber,
+      d.status,
+      COALESCE(b.bus_number, 'Unassigned') AS busNumber,
+      COALESCE(r.route_name, 'Unassigned') AS routeName
+    FROM drivers d
+    LEFT JOIN bus_assignments ba ON ba.driver_id = d.driver_id
+    LEFT JOIN buses b ON b.bus_id = ba.bus_id
+    LEFT JOIN routes r ON r.route_id = ba.route_id
+    ORDER BY d.driver_id ASC
+  `).all();
+  res.json({ ok: true, drivers: rows });
 });
 
 app.get('/api/students', (req, res) => {
@@ -412,6 +649,62 @@ app.get('/api/students', (req, res) => {
   res.json({ ok: true, students: rows });
 });
 
+app.post('/api/students', (req, res) => {
+  const { name = '', email = '', phone = '', department = 'CSE - 1st Year', bus = 'Bus #1', yearOfStudy = 1 } = req.body || {};
+  const cleanName = String(name).trim();
+  if (!cleanName) {
+    return res.status(400).json({ ok: false, message: 'Student name is required' });
+  }
+
+  const rollNumber = `CDGI${Math.floor(1100 + (Date.now() % 8900))}`;
+  const cleanEmail = String(email).trim() || `${cleanName.toLowerCase().replace(/\s+/g, '_')}@cdgi.edu.in`;
+  const passHash = hashPassword('student123');
+
+  try {
+    const result = db.prepare(
+      'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(rollNumber, cleanName, cleanEmail, phone || '+91 98260 00000', department, Number(yearOfStudy) || 1, bus, passHash);
+    const id = Number(result.lastInsertRowid);
+    logActivity(`Student pass issued: ${cleanName}`, `${rollNumber} • ${bus}`, 'student', 'blue');
+    res.status(201).json({
+      ok: true,
+      student: {
+        id,
+        studentId: rollNumber,
+        name: cleanName,
+        email: cleanEmail,
+        phone: phone || '+91 98260 00000',
+        department,
+        yearOfStudy: Number(yearOfStudy) || 1,
+        bus
+      }
+    });
+  } catch (error) {
+    res.status(400).json({ ok: false, message: error.message });
+  }
+});
+
+app.patch('/api/students/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM students WHERE student_id = ?').get(id);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Student not found' });
+  }
+  const { name, department, bus } = req.body || {};
+  db.prepare(
+    'UPDATE students SET full_name = ?, department = ?, bus_number = ? WHERE student_id = ?'
+  ).run(name || existing.full_name, department || existing.department, bus || existing.bus_number, id);
+  res.json({ ok: true });
+});
+
+app.delete('/api/students/:id', (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM student_transit_preferences WHERE student_id = ?').run(id);
+  db.prepare('DELETE FROM notifications WHERE student_id = ?').run(id);
+  db.prepare('DELETE FROM students WHERE student_id = ?').run(id);
+  res.json({ ok: true });
+});
+
 app.get('/api/trips/active', (req, res) => {
   const rows = db.prepare(`
     SELECT
@@ -421,9 +714,13 @@ app.get('/api/trips/active', (req, res) => {
       t.start_time AS startTime,
       r.route_id AS routeId,
       r.route_name AS routeName,
+      b.bus_id AS busId,
       b.bus_number AS busNumber,
+      b.status AS busStatus,
+      b.current_location AS currentLocation,
       d.full_name AS driverName,
-      d.phone AS driverPhone
+      d.phone AS driverPhone,
+      (SELECT COUNT(*) FROM route_stops rs WHERE rs.route_id = r.route_id) AS totalStops
     FROM trips t
     JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
     JOIN routes r ON r.route_id = ba.route_id
@@ -437,9 +734,12 @@ app.get('/api/trips/active', (req, res) => {
 app.patch('/api/trips/:id/advance', (req, res) => {
   const tripId = Number(req.params.id);
   const trip = db.prepare(`
-    SELECT t.*, ba.route_id, ba.bus_id
+    SELECT t.*, ba.route_id, ba.bus_id, b.bus_number, r.route_name, d.full_name AS driver_name
     FROM trips t
     JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+    JOIN buses b ON b.bus_id = ba.bus_id
+    JOIN routes r ON r.route_id = ba.route_id
+    JOIN drivers d ON d.driver_id = ba.driver_id
     WHERE t.trip_id = ?
   `).get(tripId);
 
@@ -476,6 +776,7 @@ app.patch('/api/trips/:id/advance', (req, res) => {
       stopInfo.longitude || 75.8824,
       36.5
     );
+    logActivity(`${trip.bus_number} (${trip.driver_name}) arrived at ${stopInfo.stop_name}`, `${trip.route_name} • Just now`, 'bus', 'green');
   }
 
   res.json({
@@ -487,14 +788,43 @@ app.patch('/api/trips/:id/advance', (req, res) => {
   });
 });
 
+app.post('/api/trips/:id/reset', (req, res) => {
+  const tripId = Number(req.params.id);
+  const trip = db.prepare(`
+    SELECT t.trip_id, ba.route_id, ba.bus_id
+    FROM trips t
+    JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+    WHERE t.trip_id = ?
+  `).get(tripId);
+  if (!trip) {
+    return res.status(404).json({ ok: false, message: 'Trip not found' });
+  }
+
+  db.prepare('UPDATE trips SET current_stop_order = 1, trip_status = ? WHERE trip_id = ?').run('In Progress', tripId);
+  const firstStop = db.prepare(`
+    SELECT s.stop_name FROM route_stops rs JOIN stops s ON s.stop_id = rs.stop_id
+    WHERE rs.route_id = ? ORDER BY rs.stop_order ASC LIMIT 1
+  `).get(trip.route_id);
+  if (firstStop) {
+    db.prepare('UPDATE buses SET current_location = ?, status = ?, last_updated = ? WHERE bus_id = ?').run(
+      firstStop.stop_name,
+      'On Time',
+      'Just now',
+      trip.bus_id
+    );
+  }
+  res.json({ ok: true, tripId, currentStopOrder: 1, tripStatus: 'In Progress' });
+});
+
 app.post('/api/trips/:id/delay', (req, res) => {
   const tripId = Number(req.params.id);
   const { minutes = '5', reason = 'Traffic Congestion', routeName = 'Route 1' } = req.body || {};
 
   const trip = db.prepare(`
-    SELECT t.trip_id, ba.bus_id
+    SELECT t.trip_id, ba.bus_id, b.bus_number
     FROM trips t
     JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+    JOIN buses b ON b.bus_id = ba.bus_id
     WHERE t.trip_id = ?
   `).get(tripId);
 
@@ -512,6 +842,8 @@ app.post('/api/trips/:id/delay', (req, res) => {
     'INSERT INTO notifications (student_id, admin_id, title, message, notification_type, target, unread) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(4, 1, title, message, 'alert', 'Broadcast to all Students', 1);
 
+  logActivity(`${trip?.bus_number || routeName} delayed by ${minutes} mins`, `${routeName} • ${reason}`, 'alert', 'orange');
+
   const created = db.prepare('SELECT * FROM notifications WHERE notification_id = ?').get(Number(result.lastInsertRowid));
   res.status(201).json({ ok: true, notification: formatNotification(created) });
 });
@@ -526,8 +858,35 @@ app.post('/api/trips/:id/sos', (req, res) => {
     'INSERT INTO notifications (student_id, admin_id, title, message, notification_type, target, unread) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(4, 1, title, message, 'alert', 'General Campus Alert', 1);
 
+  logActivity(`EMERGENCY SOS from ${busNumber}`, `${routeName} • Security Desk alerted`, 'alert', 'orange');
+
   const created = db.prepare('SELECT * FROM notifications WHERE notification_id = ?').get(Number(result.lastInsertRowid));
   res.status(201).json({ ok: true, tripId, notification: formatNotification(created) });
+});
+
+app.get('/api/tracking/live', (req, res) => {
+  const rows = db.prepare(`
+    SELECT
+      t.trip_id AS tripId,
+      r.route_id AS routeId,
+      r.route_name AS routeName,
+      b.bus_number AS busNumber,
+      b.status,
+      b.current_location AS currentLocation,
+      lt.latitude,
+      lt.longitude,
+      lt.speed,
+      lt.recorded_at AS recordedAt
+    FROM trips t
+    JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+    JOIN routes r ON r.route_id = ba.route_id
+    JOIN buses b ON b.bus_id = ba.bus_id
+    LEFT JOIN live_tracking lt ON lt.tracking_id = (
+      SELECT MAX(lt2.tracking_id) FROM live_tracking lt2 WHERE lt2.trip_id = t.trip_id
+    )
+    ORDER BY r.route_id ASC
+  `).all();
+  res.json({ ok: true, buses: rows });
 });
 
 app.get('/api/tracking/:tripId', (req, res) => {
@@ -549,6 +908,177 @@ app.post('/api/tracking', (req, res) => {
   res.status(201).json({ ok: true, trackingId: Number(result.lastInsertRowid) });
 });
 
+app.get('/api/eta/:routeId', (req, res) => {
+  const routeId = Number(req.params.routeId) || 1;
+  const trip = db.prepare(`
+    SELECT t.current_stop_order, t.trip_status, b.status AS bus_status, b.bus_number, b.current_location, r.route_name
+    FROM trips t
+    JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+    JOIN buses b ON b.bus_id = ba.bus_id
+    JOIN routes r ON r.route_id = ba.route_id
+    WHERE r.route_id = ?
+    LIMIT 1
+  `).get(routeId);
+
+  const obs = db.prepare(
+    'SELECT actual_eta_minutes, delay_minutes, current_speed_kmph FROM eta_training_observations WHERE route_id = ? ORDER BY observation_id DESC LIMIT 1'
+  ).get(routeId);
+
+  const totalStops = db.prepare('SELECT COUNT(*) AS cnt FROM route_stops WHERE route_id = ?').get(routeId).cnt;
+  const remainingStops = Math.max(1, totalStops - (trip?.current_stop_order || 1));
+  const baseEta = obs ? Math.round(obs.actual_eta_minutes) : remainingStops * 2;
+  const etaMinutes = Math.max(1, trip?.bus_status === 'Delayed' ? baseEta + 4 : baseEta);
+
+  res.json({
+    ok: true,
+    routeId,
+    routeName: trip?.route_name || `Route ${routeId}`,
+    busNumber: trip?.bus_number || `Bus #${routeId}`,
+    status: trip?.bus_status || 'On Time',
+    currentLocation: trip?.current_location || 'CDGI Main Gate',
+    etaMinutes,
+    delayMinutes: obs?.delay_minutes || 0,
+    speedKmph: obs?.current_speed_kmph || 38
+  });
+});
+
+app.get('/api/inspections/:busNumber', (req, res) => {
+  const busNumber = decodeURIComponent(req.params.busNumber);
+  const row = db.prepare('SELECT * FROM vehicle_inspections WHERE LOWER(bus_number) = LOWER(?)').get(busNumber);
+  if (!row) {
+    return res.json({
+      ok: true,
+      inspection: {
+        busNumber,
+        fuelLevel: 86,
+        tirePressure: 34,
+        engineStatus: 'PASSED',
+        firstAidOk: true,
+        fireExtinguisherOk: true,
+        gpsOk: true,
+        emergencyExitOk: true
+      }
+    });
+  }
+  res.json({
+    ok: true,
+    inspection: {
+      id: row.inspection_id,
+      busNumber: row.bus_number,
+      driverName: row.driver_name,
+      fuelLevel: row.fuel_level,
+      tirePressure: row.tire_pressure,
+      engineStatus: row.engine_status,
+      firstAidOk: Boolean(row.first_aid_ok),
+      fireExtinguisherOk: Boolean(row.fire_extinguisher_ok),
+      gpsOk: Boolean(row.gps_ok),
+      emergencyExitOk: Boolean(row.emergency_exit_ok),
+      updatedAt: row.updated_at
+    }
+  });
+});
+
+app.post('/api/inspections', (req, res) => {
+  const {
+    busNumber = 'Bus #1',
+    driverName = 'MR. SUMIT',
+    fuelLevel = 86,
+    tirePressure = 34,
+    engineStatus = 'PASSED',
+    firstAidOk = true,
+    fireExtinguisherOk = true,
+    gpsOk = true,
+    emergencyExitOk = true
+  } = req.body || {};
+
+  const busRow = db.prepare('SELECT bus_id FROM buses WHERE LOWER(bus_number) = LOWER(?)').get(busNumber);
+  db.prepare(`
+    INSERT INTO vehicle_inspections (
+      bus_id, bus_number, driver_name, fuel_level, tire_pressure, engine_status,
+      first_aid_ok, fire_extinguisher_ok, gps_ok, emergency_exit_ok, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(bus_number) DO UPDATE SET
+      driver_name = excluded.driver_name,
+      fuel_level = excluded.fuel_level,
+      tire_pressure = excluded.tire_pressure,
+      engine_status = excluded.engine_status,
+      first_aid_ok = excluded.first_aid_ok,
+      fire_extinguisher_ok = excluded.fire_extinguisher_ok,
+      gps_ok = excluded.gps_ok,
+      emergency_exit_ok = excluded.emergency_exit_ok,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(
+    busRow?.bus_id || null,
+    busNumber,
+    driverName,
+    Number(fuelLevel) || 86,
+    Number(tirePressure) || 34,
+    engineStatus,
+    firstAidOk ? 1 : 0,
+    fireExtinguisherOk ? 1 : 0,
+    gpsOk ? 1 : 0,
+    emergencyExitOk ? 1 : 0
+  );
+
+  logActivity(`Safety inspection saved for ${busNumber}`, `Driver: ${driverName} • Fuel ${fuelLevel}%`, 'bus', 'green');
+  res.json({ ok: true });
+});
+
+app.get('/api/activities', (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 10, 50);
+  const rows = db.prepare(`
+    SELECT activity_id AS id, title, detail, activity_type AS type, color, created_at AS createdAt
+    FROM activity_logs
+    ORDER BY activity_id DESC
+    LIMIT ?
+  `).all(limit);
+  res.json({ ok: true, activities: rows });
+});
+
+app.get('/api/analytics/overview', (req, res) => {
+  const totalRoutes = db.prepare('SELECT COUNT(*) AS cnt FROM routes').get().cnt;
+  const totalStops = db.prepare('SELECT COUNT(*) AS cnt FROM route_stops').get().cnt;
+  const totalBuses = db.prepare('SELECT COUNT(*) AS cnt FROM buses').get().cnt;
+  const onTimeBuses = db.prepare("SELECT COUNT(*) AS cnt FROM buses WHERE status = 'On Time'").get().cnt;
+  const totalCapacity = db.prepare('SELECT COALESCE(SUM(capacity), 0) AS cap FROM buses').get().cap;
+  const totalStudents = db.prepare('SELECT COUNT(*) AS cnt FROM students').get().cnt;
+
+  const avgOnTimeRate = totalBuses > 0 ? Number(((onTimeBuses / totalBuses) * 100).toFixed(1)) : 96.4;
+
+  const reliability = db.prepare(`
+    SELECT
+      r.route_id AS id,
+      r.route_name AS routeName,
+      r.start_location AS origin,
+      COUNT(rs.stop_id) AS totalStops,
+      COALESCE(MAX(e.delay_minutes), 0) AS delayMinutes
+    FROM routes r
+    LEFT JOIN route_stops rs ON rs.route_id = r.route_id
+    LEFT JOIN eta_training_observations e ON e.route_id = r.route_id
+    GROUP BY r.route_id
+    ORDER BY r.route_id ASC
+    LIMIT 10
+  `).all().map((row, idx) => ({
+    ...row,
+    punctualityRate: Math.max(85, Math.round(98 - row.delayMinutes * 2 - (idx % 4))),
+    avgRidership: 36 + (idx % 6)
+  }));
+
+  res.json({
+    ok: true,
+    overview: {
+      totalRoutes,
+      totalStops,
+      totalBuses,
+      onTimeBuses,
+      totalCapacity,
+      totalStudents,
+      avgOnTimeRate,
+      reliability
+    }
+  });
+});
+
 app.get('/api/notifications', (req, res) => {
   const rows = db.prepare('SELECT * FROM notifications ORDER BY notification_id DESC').all();
   res.json({ ok: true, notifications: rows.map(formatNotification) });
@@ -565,6 +1095,8 @@ app.post('/api/notifications', (req, res) => {
   const insertRes = db.prepare(
     'INSERT INTO notifications (student_id, admin_id, title, message, notification_type, target, unread) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(4, 1, cleanTitle, message, kind, target, 1);
+
+  logActivity(`Broadcast: ${cleanTitle}`, target, 'alert', 'orange');
 
   const created = db.prepare('SELECT * FROM notifications WHERE notification_id = ?').get(Number(insertRes.lastInsertRowid));
   const allRows = db.prepare('SELECT * FROM notifications ORDER BY notification_id DESC').all();
@@ -588,14 +1120,26 @@ app.patch('/api/notifications/:id/read', (req, res) => {
   res.json({ ok: true, notifications: allRows.map(formatNotification) });
 });
 
+app.delete('/api/notifications/:id', (req, res) => {
+  const targetId = Number(req.params.id);
+  db.prepare('DELETE FROM notifications WHERE notification_id = ?').run(targetId);
+  const allRows = db.prepare('SELECT * FROM notifications ORDER BY notification_id DESC').all();
+  res.json({ ok: true, notifications: allRows.map(formatNotification) });
+});
+
 app.get('/api/settings', (req, res) => {
-  const pref = db.prepare('SELECT * FROM student_transit_preferences WHERE student_id = 4').get();
-  const student = db.prepare('SELECT full_name, email, phone FROM students WHERE student_id = 4').get();
+  const session = getSessionFromRequest(req);
+  const studentId = session?.role === 'student' ? session.user_id : (Number(req.query.studentId) || 4);
+  const pref = db.prepare('SELECT * FROM student_transit_preferences WHERE student_id = ?').get(studentId)
+    || db.prepare('SELECT * FROM student_transit_preferences WHERE student_id = 4').get();
+  const student = db.prepare('SELECT full_name, email, phone FROM students WHERE student_id = ?').get(studentId)
+    || db.prepare('SELECT full_name, email, phone FROM students WHERE student_id = 4').get();
+
   res.json({
     ok: true,
     settings: {
-      name: student?.full_name || 'Harsh Gawde',
-      email: student?.email || 'harsh_gawde@cdgi.edu.in',
+      name: session?.name || student?.full_name || 'Harsh Gawde',
+      email: session?.email || student?.email || 'harsh_gawde@cdgi.edu.in',
       phone: student?.phone || '+91 98260 14120',
       selectedRouteId: pref?.preferred_route_id || 1,
       selectedStop: 'GANDHI NAGAR',
@@ -615,15 +1159,35 @@ app.get('/api/settings', (req, res) => {
 });
 
 app.post('/api/settings', (req, res) => {
+  const session = getSessionFromRequest(req);
   const body = req.body || {};
+  const studentId = session?.role === 'student' ? session.user_id : (Number(body.studentId) || 4);
   const alertMins = parseInt(String(body.alertWindow || '5'), 10) || 5;
 
   if (body.name || body.email || body.phone) {
-    db.prepare('UPDATE students SET full_name = COALESCE(?, full_name), email = COALESCE(?, email), phone = COALESCE(?, phone) WHERE student_id = 4').run(
-      body.name || null,
-      body.email || null,
-      body.phone || null
-    );
+    if (session?.role === 'admin') {
+      db.prepare('UPDATE admins SET full_name = COALESCE(?, full_name), email = COALESCE(?, email) WHERE admin_id = ?').run(
+        body.name || null,
+        body.email || null,
+        session.user_id
+      );
+    } else if (session?.role === 'driver') {
+      db.prepare('UPDATE drivers SET full_name = COALESCE(?, full_name), phone = COALESCE(?, phone) WHERE driver_id = ?').run(
+        body.name || null,
+        body.phone || null,
+        session.user_id
+      );
+    } else {
+      db.prepare('UPDATE students SET full_name = COALESCE(?, full_name), email = COALESCE(?, email), phone = COALESCE(?, phone) WHERE student_id = ?').run(
+        body.name || null,
+        body.email || null,
+        body.phone || null,
+        studentId
+      );
+    }
+    if (session?.token && body.name) {
+      db.prepare('UPDATE sessions SET name = ? WHERE token = ?').run(body.name, session.token);
+    }
   }
 
   db.prepare(`
@@ -631,7 +1195,7 @@ app.post('/api/settings', (req, res) => {
       student_id, preferred_route_id, preferred_shift, alert_window_minutes,
       push_enabled, sms_enabled, guardian_alerts_enabled, guardian_phone,
       traffic_alerts_enabled, gps_interval, geofence_radius, speed_limit, emergency_hotline
-    ) VALUES (4, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(student_id) DO UPDATE SET
       preferred_route_id = excluded.preferred_route_id,
       preferred_shift = excluded.preferred_shift,
@@ -647,6 +1211,7 @@ app.post('/api/settings', (req, res) => {
       emergency_hotline = excluded.emergency_hotline,
       updated_at = CURRENT_TIMESTAMP
   `).run(
+    studentId,
     Number(body.selectedRouteId) || 1,
     body.preferredShift || 'Both Shifts',
     alertMins,
@@ -662,6 +1227,15 @@ app.post('/api/settings', (req, res) => {
   );
 
   res.json({ ok: true, settings: body });
+});
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ ok: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  res.status(500).json({ ok: false, message: err?.message || 'Internal server error' });
 });
 
 app.listen(PORT, () => {

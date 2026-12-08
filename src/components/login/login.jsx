@@ -10,6 +10,7 @@ import {
   Bus
 } from 'lucide-react';
 import { CampusRideLogo } from '../common/BrandLogos';
+import { setAuthToken } from '../../utils/apiClient';
 import './login.css';
 
 export function Login({ onLoginSuccess }) {
@@ -69,10 +70,32 @@ export function Login({ onLoginSuccess }) {
     };
   };
 
-  const handleQuickLogin = (targetRole) => {
-    const profile = buildLocalProfile(targetRole);
+  const handleQuickLogin = async (targetRole) => {
+    const fallbackProfile = buildLocalProfile(targetRole);
+    const defaultPassword = targetRole === 'admin' ? 'admin123' : targetRole === 'driver' ? 'driver123' : 'student123';
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: fallbackProfile.email,
+          password: defaultPassword,
+          role: targetRole
+        })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data?.token) setAuthToken(data.token);
+        if (data?.user && onLoginSuccess) {
+          onLoginSuccess(data.user);
+          return;
+        }
+      }
+    } catch {
+      setAuthToken('');
+    }
     if (onLoginSuccess) {
-      onLoginSuccess(profile);
+      onLoginSuccess(fallbackProfile);
     }
   };
 
@@ -94,13 +117,14 @@ export function Login({ onLoginSuccess }) {
 
       if (response.ok) {
         const data = await response.json();
+        if (data?.token) setAuthToken(data.token);
         if (data?.user && onLoginSuccess) {
           onLoginSuccess(data.user);
           return;
         }
       }
 
-      if (response.status === 400) {
+      if (response.status === 400 || response.status === 401) {
         const errData = await response.json().catch(() => null);
         setAuthError(errData?.message || 'Invalid credentials.');
         return;

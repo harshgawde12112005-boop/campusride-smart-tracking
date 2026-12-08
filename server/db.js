@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -10,6 +11,23 @@ const csvPath = path.resolve(__dirname, '../src/data/cdgi_bus_routes.csv');
 
 const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA foreign_keys = ON;');
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password, storedHash) {
+  if (!storedHash || !String(storedHash).includes(':')) {
+    return String(password) === String(storedHash);
+  }
+  const [salt, key] = String(storedHash).split(':');
+  const derived = crypto.scryptSync(String(password), salt, 32);
+  const keyBuf = Buffer.from(key, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS admins (
@@ -29,15 +47,28 @@ CREATE TABLE IF NOT EXISTS students (
   department TEXT,
   year_of_study INTEGER,
   bus_number TEXT DEFAULT 'Bus #4',
+  password_hash TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS drivers (
   driver_id INTEGER PRIMARY KEY AUTOINCREMENT,
   full_name TEXT NOT NULL,
+  email TEXT,
   phone TEXT NOT NULL,
   license_number TEXT NOT NULL UNIQUE,
+  password_hash TEXT,
   status TEXT DEFAULT 'Active',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -156,7 +187,65 @@ CREATE TABLE IF NOT EXISTS student_transit_preferences (
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (student_id) REFERENCES students(student_id)
 );
+
+CREATE TABLE IF NOT EXISTS vehicle_inspections (
+  inspection_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bus_id INTEGER,
+  bus_number TEXT NOT NULL UNIQUE,
+  driver_name TEXT,
+  fuel_level INTEGER DEFAULT 86,
+  tire_pressure INTEGER DEFAULT 34,
+  engine_status TEXT DEFAULT 'PASSED',
+  first_aid_ok INTEGER DEFAULT 1,
+  fire_extinguisher_ok INTEGER DEFAULT 1,
+  gps_ok INTEGER DEFAULT 1,
+  emergency_exit_ok INTEGER DEFAULT 1,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+  activity_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  activity_type TEXT DEFAULT 'bus',
+  color TEXT DEFAULT 'green',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS eta_import_batches (
+  batch_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_filename TEXT NOT NULL,
+  source_row_count INTEGER NOT NULL,
+  imported_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS eta_training_observations (
+  observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id INTEGER NOT NULL,
+  route_id INTEGER NOT NULL,
+  shift TEXT DEFAULT 'Morning',
+  target_stop_order INTEGER NOT NULL,
+  distance_to_target_km REAL DEFAULT 6.5,
+  current_speed_kmph REAL DEFAULT 38.0,
+  historical_avg_time_mins REAL DEFAULT 12.0,
+  traffic_level INTEGER DEFAULT 2,
+  actual_eta_minutes REAL NOT NULL,
+  delay_minutes REAL DEFAULT 0.0,
+  FOREIGN KEY (batch_id) REFERENCES eta_import_batches(batch_id),
+  FOREIGN KEY (route_id) REFERENCES routes(route_id)
+);
 `);
+
+function ensureColumn(tableName, columnName, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  if (!cols.some((c) => c.name === columnName)) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
+  }
+}
+
+ensureColumn('students', 'password_hash', 'TEXT');
+ensureColumn('drivers', 'email', 'TEXT');
+ensureColumn('drivers', 'password_hash', 'TEXT');
 
 function parseCsvRows() {
   if (!fs.existsSync(csvPath)) return [];
@@ -202,18 +291,21 @@ function seedDatabase() {
 
   db.exec('BEGIN');
   try {
-    const insertAdmin = db.prepare(
+    const adminHash = hashPassword('admin123');
+    const studentHash = hashPassword('student123');
+    const driverHash = hashPassword('driver123');
+
+    db.prepare(
       'INSERT INTO admins (full_name, email, password_hash) VALUES (?, ?, ?)'
-    );
-    insertAdmin.run('CDGI Administrator', 'admin@cdgi.edu.in', 'admin123');
+    ).run('CDGI Administrator', 'admin@cdgi.edu.in', adminHash);
 
     const insertStudent = db.prepare(
-      'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
-    insertStudent.run('CDGI1001', 'Riya Sharma', 'riya_sharma@cdgi.edu.in', '+91 98260 11001', 'CSE - 2nd Year', 2, 'Bus #6');
-    insertStudent.run('CDGI1002', 'Aarav Patel', 'aarav_patel@cdgi.edu.in', '+91 98260 11002', 'IT - 3rd Year', 3, 'Bus #1');
-    insertStudent.run('CDGI1003', 'Ananya Jain', 'ananya_jain@cdgi.edu.in', '+91 98260 11003', 'ECE - 1st Year', 1, 'Bus #4');
-    insertStudent.run('CDGI1004', 'Harsh Gawde', 'harsh_gawde@cdgi.edu.in', '+91 98260 14120', 'AI & DS - 3rd Year', 3, 'Bus #4');
+    insertStudent.run('CDGI1001', 'Riya Sharma', 'riya_sharma@cdgi.edu.in', '+91 98260 11001', 'CSE - 2nd Year', 2, 'Bus #6', studentHash);
+    insertStudent.run('CDGI1002', 'Aarav Patel', 'aarav_patel@cdgi.edu.in', '+91 98260 11002', 'IT - 3rd Year', 3, 'Bus #1', studentHash);
+    insertStudent.run('CDGI1003', 'Ananya Jain', 'ananya_jain@cdgi.edu.in', '+91 98260 11003', 'ECE - 1st Year', 1, 'Bus #4', studentHash);
+    insertStudent.run('CDGI1004', 'Harsh Gawde', 'harsh_gawde@cdgi.edu.in', '+91 98260 14120', 'AI & DS - 3rd Year', 3, 'Bus #4', studentHash);
 
     const rows = parseCsvRows();
     const grouped = new Map();
@@ -225,7 +317,7 @@ function seedDatabase() {
     }
 
     const insertDriver = db.prepare(
-      'INSERT INTO drivers (full_name, phone, license_number, status) VALUES (?, ?, ?, ?)'
+      'INSERT INTO drivers (full_name, email, phone, license_number, password_hash, status) VALUES (?, ?, ?, ?, ?, ?)'
     );
     const insertBus = db.prepare(
       'INSERT INTO buses (bus_number, registration_number, capacity, status, current_location, last_updated) VALUES (?, ?, ?, ?, ?, ?)'
@@ -252,6 +344,18 @@ function seedDatabase() {
     const insertTracking = db.prepare(
       'INSERT INTO live_tracking (trip_id, latitude, longitude, speed) VALUES (?, ?, ?, ?)'
     );
+    const insertInspection = db.prepare(
+      'INSERT INTO vehicle_inspections (bus_id, bus_number, driver_name, fuel_level, tire_pressure, engine_status) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+
+    const batchRes = db.prepare(
+      'INSERT INTO eta_import_batches (source_filename, source_row_count) VALUES (?, ?)'
+    ).run('cdgi_bus_routes.csv', rows.length);
+    const batchId = Number(batchRes.lastInsertRowid);
+
+    const insertEtaObs = db.prepare(
+      'INSERT INTO eta_training_observations (batch_id, route_id, shift, target_stop_order, distance_to_target_km, current_speed_kmph, historical_avg_time_mins, traffic_level, actual_eta_minutes, delay_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
 
     const today = new Date().toISOString().slice(0, 10);
     let firstRouteId = null;
@@ -262,11 +366,12 @@ function seedDatabase() {
       const driverName = firstStop.driverName || `Driver ${routeNum}`;
       const phoneSuffix = String(routeNum).padStart(2, '0');
       const driverPhone = `+91 98260${phoneSuffix}120`;
+      const driverEmail = routeNum === 1 ? 'driver@cdgi.edu.in' : `driver${routeNum}@cdgi.edu.in`;
       const busNumber = `Bus #${routeNum}`;
       const busStatus = routeNum === 2 ? 'Delayed' : routeNum === 7 ? 'Maintenance' : 'On Time';
       const currentStopSample = stopList[Math.min(2, stopList.length - 1)]?.stopName || 'CDGI Main Gate';
 
-      const driverRes = insertDriver.run(driverName, driverPhone, `MP09-CDGI-${100 + routeNum}`, 'Active');
+      const driverRes = insertDriver.run(driverName, driverEmail, driverPhone, `MP09-CDGI-${100 + routeNum}`, driverHash, 'Active');
       const busRes = insertBus.run(
         busNumber,
         `MP-09-FA-${1000 + routeNum}`,
@@ -275,6 +380,7 @@ function seedDatabase() {
         currentStopSample,
         firstStop.morningPickup
       );
+      const busId = Number(busRes.lastInsertRowid);
       const routeRes = insertRoute.run(
         `Route ${routeNum}`,
         `R${routeNum}`,
@@ -286,8 +392,10 @@ function seedDatabase() {
       const routeId = Number(routeRes.lastInsertRowid);
       if (firstRouteId === null) firstRouteId = routeId;
 
+      insertInspection.run(busId, busNumber, driverName, 82 + (routeNum % 14), 33 + (routeNum % 3), busStatus === 'Maintenance' ? 'SERVICE' : 'PASSED');
+
       const assignRes = insertAssignment.run(
-        Number(busRes.lastInsertRowid),
+        busId,
         Number(driverRes.lastInsertRowid),
         routeId,
         today,
@@ -330,6 +438,20 @@ function seedDatabase() {
         }
         order += 1;
       }
+
+      const etaEstimate = 4 + (routeNum % 10);
+      insertEtaObs.run(
+        batchId,
+        routeId,
+        'Morning',
+        Math.max(1, order - 1),
+        Number((4.5 + (routeNum % 7) * 1.4).toFixed(2)),
+        38.0,
+        etaEstimate,
+        routeNum === 2 ? 4 : 2,
+        busStatus === 'Delayed' ? etaEstimate + 5 : etaEstimate,
+        busStatus === 'Delayed' ? 5.0 : 0.0
+      );
     }
 
     db.prepare(
@@ -343,6 +465,14 @@ function seedDatabase() {
     insertNotif.run(4, 1, 'Route B maintenance', 'Service may be affected • 1 hr ago', 'alert', 'General Campus Alert', 1);
     insertNotif.run(4, 1, 'New route added', 'Route D • 3 hrs ago', 'info', 'General Campus Alert', 0);
 
+    const insertActivity = db.prepare(
+      'INSERT INTO activity_logs (title, detail, activity_type, color) VALUES (?, ?, ?, ?)'
+    );
+    insertActivity.run('Bus #4 (NATTHU SINGH) reached Main Gate', 'Route 4 • 2 min ago', 'bus', 'green');
+    insertActivity.run('Bus #2 (MR. JAVED) delayed by 5 mins at Regal Sqr', 'Route 2 • 12 min ago', 'alert', 'orange');
+    insertActivity.run('Student Riya Sharma boarded Bus #6 at Palasia', 'Route 6 • 18 min ago', 'student', 'blue');
+    insertActivity.run('Bus #7 (MR. MADAN) entered Kampel', 'Route 7 • 25 min ago', 'bus', 'green');
+
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -350,6 +480,53 @@ function seedDatabase() {
   }
 }
 
+function seedAuxiliaryTables() {
+  const inspCount = db.prepare('SELECT COUNT(*) AS cnt FROM vehicle_inspections').get().cnt;
+  if (inspCount === 0) {
+    const busRows = db.prepare(`
+      SELECT b.bus_id, b.bus_number, b.status, COALESCE(d.full_name, 'Assigned Driver') AS driver_name
+      FROM buses b
+      LEFT JOIN bus_assignments ba ON ba.bus_id = b.bus_id
+      LEFT JOIN drivers d ON d.driver_id = ba.driver_id
+    `).all();
+    const ins = db.prepare(
+      'INSERT OR IGNORE INTO vehicle_inspections (bus_id, bus_number, driver_name, fuel_level, tire_pressure, engine_status) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    busRows.forEach((b, idx) => {
+      ins.run(b.bus_id, b.bus_number, b.driver_name, 82 + (idx % 14), 33 + (idx % 3), b.status === 'Maintenance' ? 'SERVICE' : 'PASSED');
+    });
+  }
+
+  const actCount = db.prepare('SELECT COUNT(*) AS cnt FROM activity_logs').get().cnt;
+  if (actCount === 0) {
+    const insertActivity = db.prepare(
+      'INSERT INTO activity_logs (title, detail, activity_type, color) VALUES (?, ?, ?, ?)'
+    );
+    insertActivity.run('Bus #4 (NATTHU SINGH) reached Main Gate', 'Route 4 • 2 min ago', 'bus', 'green');
+    insertActivity.run('Bus #2 (MR. JAVED) delayed by 5 mins at Regal Sqr', 'Route 2 • 12 min ago', 'alert', 'orange');
+    insertActivity.run('Student Riya Sharma boarded Bus #6 at Palasia', 'Route 6 • 18 min ago', 'student', 'blue');
+    insertActivity.run('Bus #7 (MR. MADAN) entered Kampel', 'Route 7 • 25 min ago', 'bus', 'green');
+  }
+
+  const batchCount = db.prepare('SELECT COUNT(*) AS cnt FROM eta_import_batches').get().cnt;
+  if (batchCount === 0) {
+    const routeRows = db.prepare('SELECT route_id FROM routes ORDER BY route_id ASC').all();
+    const batchRes = db.prepare(
+      'INSERT INTO eta_import_batches (source_filename, source_row_count) VALUES (?, ?)'
+    ).run('cdgi_bus_routes.csv', 419);
+    const batchId = Number(batchRes.lastInsertRowid);
+    const insertObs = db.prepare(
+      'INSERT INTO eta_training_observations (batch_id, route_id, shift, target_stop_order, distance_to_target_km, current_speed_kmph, historical_avg_time_mins, traffic_level, actual_eta_minutes, delay_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    routeRows.forEach((r, idx) => {
+      const routeNum = idx + 1;
+      const etaEst = 4 + (routeNum % 10);
+      insertObs.run(batchId, r.route_id, 'Morning', 5, Number((4.5 + (routeNum % 7) * 1.4).toFixed(2)), 38.0, etaEst, routeNum === 2 ? 4 : 2, routeNum === 2 ? etaEst + 5 : etaEst, routeNum === 2 ? 5 : 0);
+    });
+  }
+}
+
 seedDatabase();
+seedAuxiliaryTables();
 
 export default db;

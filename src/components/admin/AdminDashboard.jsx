@@ -91,6 +91,8 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
   const [customStops, setCustomStops] = useState([]);
   const [dbStops, setDbStops] = useState(CDGI_ALL_STOPS.slice(0, 50));
   const [totalStopsCount, setTotalStopsCount] = useState(CDGI_TRANSIT_STATS.totalStops);
+  const [overview, setOverview] = useState(null);
+  const [newStudent, setNewStudent] = useState({ name: '', email: '', department: 'CSE - 1st Year', bus: 'Bus #1' });
   const [newNotif, setNewNotif] = useState({ title: '', detail: 'Broadcast to all Students' });
   const searchAreaRef = useRef(null);
 
@@ -100,21 +102,25 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
     let active = true;
     const loadAdminData = async () => {
       try {
-        const [busesRes, routesRes, stopsRes, studentsRes, notifRes] = await Promise.all([
+        const [busesRes, routesRes, stopsRes, studentsRes, notifRes, actRes, analyticsRes] = await Promise.all([
           fetch('/api/buses'),
           fetch('/api/routes'),
           fetch('/api/stops?limit=100'),
           fetch('/api/students'),
-          fetch('/api/notifications')
+          fetch('/api/notifications'),
+          fetch('/api/activities?limit=6'),
+          fetch('/api/analytics/overview')
         ]);
         if (!active) return;
 
-        const [busesJson, routesJson, stopsJson, studentsJson, notifJson] = await Promise.all([
+        const [busesJson, routesJson, stopsJson, studentsJson, notifJson, actJson, analyticsJson] = await Promise.all([
           busesRes.ok ? busesRes.json() : null,
           routesRes.ok ? routesRes.json() : null,
           stopsRes.ok ? stopsRes.json() : null,
           studentsRes.ok ? studentsRes.json() : null,
-          notifRes.ok ? notifRes.json() : null
+          notifRes.ok ? notifRes.json() : null,
+          actRes.ok ? actRes.json() : null,
+          analyticsRes.ok ? analyticsRes.json() : null
         ]);
         if (!active) return;
 
@@ -123,6 +129,7 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
           buses: Array.isArray(busesJson?.buses) && busesJson.buses.length > 0 ? busesJson.buses : prev.buses,
           routes: Array.isArray(routesJson?.routes) && routesJson.routes.length > 0 ? routesJson.routes : prev.routes,
           students: Array.isArray(studentsJson?.students) && studentsJson.students.length > 0 ? studentsJson.students : prev.students,
+          activities: Array.isArray(actJson?.activities) && actJson.activities.length > 0 ? actJson.activities : prev.activities,
           recentNotifications: Array.isArray(notifJson?.notifications) && notifJson.notifications.length > 0
             ? notifJson.notifications.map(n => ({
                 id: n.id,
@@ -139,6 +146,9 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
         }
         if (typeof stopsJson?.total === 'number') {
           setTotalStopsCount(stopsJson.total);
+        }
+        if (analyticsJson?.overview) {
+          setOverview(analyticsJson.overview);
         }
       } catch {
         return;
@@ -431,6 +441,51 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
     setSelectedStopId(null);
     showToast(`Added stop ${item.stopName} successfully!`);
     setNewStop({ stopName: '', routeName: 'Route 1', busNumber: 'Bus #1', driverName: 'MR. SUMIT', morningPickup: '07:45 AM', eveningDropoff: '03:15 PM' });
+  };
+
+  const handleCycleBusStatus = async (bus) => {
+    const order = ['On Time', 'Delayed', 'Maintenance'];
+    const nextStatus = order[(order.indexOf(bus.status) + 1) % order.length];
+    setData(prev => ({
+      ...prev,
+      buses: prev.buses.map(x => (x.id === bus.id ? { ...x, status: nextStatus, time: 'Just now' } : x))
+    }));
+    fetch(`/api/buses/${bus.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: nextStatus })
+    }).catch(() => null);
+    showToast(`${bus.number} status changed to ${nextStatus}`);
+  };
+
+  const handleAddStudent = async (e) => {
+    e.preventDefault();
+    if (!newStudent.name.trim()) return;
+    let item = {
+      id: Date.now(),
+      studentId: `CDGI${Math.floor(1100 + (Date.now() % 8900))}`,
+      name: newStudent.name.trim(),
+      email: newStudent.email.trim(),
+      department: newStudent.department,
+      bus: newStudent.bus
+    };
+    try {
+      const response = await fetch('/api/students', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newStudent)
+      });
+      if (response.ok) {
+        const json = await response.json();
+        if (json?.student) item = json.student;
+      }
+    } catch {
+      return;
+    }
+    setData(prev => ({ ...prev, students: [...prev.students, item] }));
+    setModalType(null);
+    setNewStudent({ name: '', email: '', department: 'CSE - 1st Year', bus: 'Bus #1' });
+    showToast(`Added student ${item.name}`);
   };
 
   return (
@@ -964,9 +1019,16 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                         <td>{b.route}</td>
                         <td>{b.location}</td>
                         <td>
-                          <span className={`status-tag ${b.status === 'On Time' ? 'tag-green' : b.status === 'Delayed' ? 'tag-yellow' : 'tag-gray'}`}>
-                            {b.status}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCycleBusStatus(b)}
+                            style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
+                            title="Click to cycle status"
+                          >
+                            <span className={`status-tag ${b.status === 'On Time' ? 'tag-green' : b.status === 'Delayed' ? 'tag-yellow' : 'tag-gray'}`}>
+                              {b.status}
+                            </span>
+                          </button>
                         </td>
                         <td>
                           <button 
@@ -1149,23 +1211,23 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>Total Active Routes</span>
-                  <h3 style={{ fontSize: '28px', color: '#005A50', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalRoutes}</h3>
+                  <h3 style={{ fontSize: '28px', color: '#005A50', margin: '8px 0 4px' }}>{overview?.totalRoutes ?? data.routes.length}</h3>
                   <small style={{ color: '#059669' }}>100% Operational</small>
                 </div>
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>Total Transit Stops</span>
-                  <h3 style={{ fontSize: '28px', color: '#0284c7', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalStops}</h3>
+                  <h3 style={{ fontSize: '28px', color: '#0284c7', margin: '8px 0 4px' }}>{overview?.totalStops ?? totalStopsCount}</h3>
                   <small style={{ color: '#64748b' }}>Covering entire Indore Metro</small>
                 </div>
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>Fleet Capacity</span>
-                  <h3 style={{ fontSize: '28px', color: '#f59e0b', margin: '8px 0 4px' }}>{CDGI_TRANSIT_STATS.totalCapacity}</h3>
+                  <h3 style={{ fontSize: '28px', color: '#f59e0b', margin: '8px 0 4px' }}>{overview?.totalCapacity ?? CDGI_TRANSIT_STATS.totalCapacity}</h3>
                   <small style={{ color: '#64748b' }}>Seats per shift</small>
                 </div>
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>Avg On-Time Rate</span>
-                  <h3 style={{ fontSize: '28px', color: '#10b981', margin: '8px 0 4px' }}>96.4%</h3>
-                  <small style={{ color: '#059669' }}>+2.1% from last month</small>
+                  <h3 style={{ fontSize: '28px', color: '#10b981', margin: '8px 0 4px' }}>{overview?.avgOnTimeRate ?? 96.4}%</h3>
+                  <small style={{ color: '#059669' }}>Live DB calculation</small>
                 </div>
               </div>
 
@@ -1182,7 +1244,10 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                     </tr>
                   </thead>
                   <tbody>
-                    {data.routes.slice(0, 10).map((r, i) => (
+                    {(overview?.reliability || data.routes.slice(0, 10)).map((r, i) => {
+                      const pct = r.punctualityRate ?? (92 + (i % 6));
+                      const riders = r.avgRidership ?? (38 + (i % 5));
+                      return (
                       <tr key={r.id || i}>
                         <td><strong>{r.routeName || r.name}</strong></td>
                         <td>{r.origin || r.start}</td>
@@ -1190,14 +1255,14 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <div style={{ width: '80px', height: '6px', background: '#e2e8f0', borderRadius: '3px' }}>
-                              <div style={{ width: `${92 + (i % 6)}%`, height: '100%', background: '#005A50', borderRadius: '3px' }} />
+                              <div style={{ width: `${pct}%`, height: '100%', background: '#005A50', borderRadius: '3px' }} />
                             </div>
-                            <span>{92 + (i % 6)}%</span>
+                            <span>{pct}%</span>
                           </div>
                         </td>
-                        <td>{38 + (i % 5)} / 42 seats</td>
+                        <td>{riders} / 42 seats</td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -1234,7 +1299,10 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
           {activeTab === 'students' && (
             <div className="subpage-panel">
               <div className="subpage-header">
-                <h2>👥 Registered Students (Transit Passes)</h2>
+                <h2>👥 Registered Students ({data.students.length} Transit Passes)</h2>
+                <button type="button" className="btn-primary-admin" onClick={() => setModalType('student')}>
+                  <Plus size={16} /> Add Student
+                </button>
               </div>
               <div className="panel-white-card">
                 <table className="admin-recent-table">
@@ -1245,6 +1313,7 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                       <th>Department / Year</th>
                       <th>Assigned Bus</th>
                       <th>Pass Status</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1255,6 +1324,19 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                         <td>{s.department}</td>
                         <td>{s.bus}</td>
                         <td><span className="status-tag tag-green">Verified</span></td>
+                        <td>
+                          <button
+                            type="button"
+                            style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}
+                            onClick={() => {
+                              fetch(`/api/students/${s.id}`, { method: 'DELETE' }).catch(() => null);
+                              setData(prev => ({ ...prev, students: prev.students.filter(x => x.id !== s.id) }));
+                              showToast(`Removed student ${s.name}`);
+                            }}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1445,6 +1527,57 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
               <div className="modal-actions">
                 <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
                 <button type="submit" className="btn-submit">Add Stop</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {modalType === 'student' && (
+        <div className="admin-modal-backdrop" onClick={() => setModalType(null)}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3>Register Student Transit Pass</h3>
+            <form onSubmit={handleAddStudent}>
+              <div className="modal-input-field">
+                <label>Full Name</label>
+                <input
+                  type="text"
+                  value={newStudent.name}
+                  onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })}
+                  placeholder="e.g. Rohan Verma"
+                  required
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>College Email</label>
+                <input
+                  type="email"
+                  value={newStudent.email}
+                  onChange={(e) => setNewStudent({ ...newStudent, email: e.target.value })}
+                  placeholder="rohan@cdgi.edu.in"
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Department & Year</label>
+                <input
+                  type="text"
+                  value={newStudent.department}
+                  onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
+                  placeholder="CSE - 2nd Year"
+                />
+              </div>
+              <div className="modal-input-field">
+                <label>Assigned Bus</label>
+                <input
+                  type="text"
+                  value={newStudent.bus}
+                  onChange={(e) => setNewStudent({ ...newStudent, bus: e.target.value })}
+                  placeholder="Bus #1"
+                />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setModalType(null)}>Cancel</button>
+                <button type="submit" className="btn-submit">Add Student</button>
               </div>
             </form>
           </div>

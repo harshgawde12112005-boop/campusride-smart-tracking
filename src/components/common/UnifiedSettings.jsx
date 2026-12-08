@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { CampusRideLogo, CdgiEmblem } from './BrandLogos';
 import { CDGI_ROUTES, CDGI_ALL_STOPS } from '../../data/transitDatabase';
+import { apiFetch } from '../../utils/apiClient';
 import './UnifiedSettings.css';
 
 export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = null }) {
@@ -62,7 +63,7 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
 
   useEffect(() => {
     let active = true;
-    fetch('/api/settings')
+    apiFetch('/api/settings')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.settings) return;
@@ -120,7 +121,7 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
       sessionStorage.setItem('cdgi_user_settings', JSON.stringify(payload));
 
       // 2. Persist to Node.js backend
-      await fetch('/api/settings', {
+      await apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

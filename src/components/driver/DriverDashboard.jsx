@@ -54,6 +54,15 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
   const [delayReason, setDelayReason] = useState('Traffic Congestion');
   const [sosActive, setSosActive] = useState(false);
   const [activeTripId, setActiveTripId] = useState(1);
+  const [inspection, setInspection] = useState({
+    fuelLevel: 86,
+    tirePressure: 34,
+    engineStatus: 'PASSED',
+    firstAidOk: true,
+    fireExtinguisherOk: true,
+    gpsOk: true,
+    emergencyExitOk: true
+  });
   const [alerts, setAlerts] = useState([
     {
       id: 1,
@@ -75,9 +84,10 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
     let active = true;
     const syncTripAndAlerts = async () => {
       try {
-        const [tripsRes, notifRes] = await Promise.all([
+        const [tripsRes, notifRes, inspRes] = await Promise.all([
           fetch('/api/trips/active'),
-          fetch('/api/notifications')
+          fetch('/api/notifications'),
+          fetch(`/api/inspections/${encodeURIComponent(busNumber)}`)
         ]);
         if (!active) return;
 
@@ -90,6 +100,13 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
             setActiveTripId(matched.tripId);
             setCurrentStopIndex(Math.max(0, (matched.currentStopOrder || 1) - 1));
             setTripStatus(matched.tripStatus || 'In Progress');
+          }
+        }
+
+        if (inspRes.ok) {
+          const inspJson = await inspRes.json();
+          if (inspJson?.inspection) {
+            setInspection((prev) => ({ ...prev, ...inspJson.inspection }));
           }
         }
 
@@ -182,6 +199,40 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
       ...prev
     ]);
     showToast(`Broadcasted ${delayMinutes} mins delay alert to all passengers.`);
+  };
+
+  const handleRestartTrip = () => {
+    fetch(`/api/trips/${activeTripId}/reset`, { method: 'POST' }).catch(() => null);
+    setCurrentStopIndex(0);
+    setTripStatus('In Progress');
+    showToast(`Trip restarted for ${activeRoute.routeName}`);
+  };
+
+  const handleReportCongestion = () => {
+    fetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `${activeRoute.routeName}: Road Congestion Reported`,
+        detail: `${busNumber} reported heavy corridor traffic • Just now`,
+        target: 'General Campus Alert',
+        kind: 'alert'
+      })
+    }).catch(() => null);
+    showToast('Traffic alert logged and sent to CDGI dispatch.');
+  };
+
+  const handleSaveInspection = () => {
+    fetch('/api/inspections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        busNumber,
+        driverName,
+        ...inspection
+      })
+    }).catch(() => null);
+    showToast(`Vehicle inspection saved for ${busNumber}`);
   };
 
   const handleTriggerSos = () => {
@@ -395,11 +446,10 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
                       <button 
                         type="button" 
                         className="btn-next-stop"
-                        onClick={handleNextStop}
-                        disabled={tripStatus === 'Completed'}
+                        onClick={tripStatus === 'Completed' ? handleRestartTrip : handleNextStop}
                       >
                         <CheckCircle2 size={16} />
-                        <span>{tripStatus === 'Completed' ? 'Trip Ended' : 'Mark Next Stop'}</span>
+                        <span>{tripStatus === 'Completed' ? 'Restart Trip' : 'Mark Next Stop'}</span>
                       </button>
                       <button 
                         type="button" 
@@ -601,7 +651,7 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
                     <button 
                       type="button" 
                       className="driver-action-tile tile-blue"
-                      onClick={() => showToast('Traffic alert logged for Khandwa Road corridor.')}
+                      onClick={handleReportCongestion}
                     >
                       <Radio size={20} />
                       <div>
@@ -693,39 +743,65 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Fuel size={24} color="#005A50" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Diesel Fuel Tank</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: 0 }}>86%</p>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: 0 }}>{inspection.fuelLevel}%</p>
                   <small style={{ color: '#059669' }}>Sufficient for 180 km</small>
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Gauge size={24} color="#0284c7" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Tire Pressure</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: 0 }}>34 PSI</p>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: 0 }}>{inspection.tirePressure} PSI</p>
                   <small style={{ color: '#059669' }}>All 6 tires nominal</small>
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Wrench size={24} color="#F26A21" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Engine & Brakes</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#059669', margin: 0 }}>PASSED</p>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#059669', margin: 0 }}>{inspection.engineStatus}</p>
                   <small style={{ color: '#64748b' }}>Serviced 3 days ago</small>
                 </div>
               </div>
 
               <div className="panel-white-card">
-                <h4 style={{ margin: '0 0 14px' }}>Safety Verification Items</h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                  <h4 style={{ margin: 0 }}>Safety Verification Items</h4>
+                  <button type="button" className="btn-next-stop" onClick={handleSaveInspection}>
+                    <CheckCircle2 size={15} />
+                    <span>Save Inspection</span>
+                  </button>
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> First Aid Kit & Emergency Medical Kit Verified
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.firstAidOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, firstAidOk: e.target.checked }))}
+                    />
+                    First Aid Kit & Emergency Medical Kit Verified
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> Fire Extinguisher (CO2 2kg) Inspected & Charged
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.fireExtinguisherOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, fireExtinguisherOk: e.target.checked }))}
+                    />
+                    Fire Extinguisher (CO2 2kg) Inspected & Charged
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> GPS Tracking Transponder Connected to CDGI Server
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.gpsOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, gpsOk: e.target.checked }))}
+                    />
+                    GPS Tracking Transponder Connected to CDGI Server
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> Emergency Exit Doors Unlocked & Tested
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.emergencyExitOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, emergencyExitOk: e.target.checked }))}
+                    />
+                    Emergency Exit Doors Unlocked & Tested
                   </label>
                 </div>
               </div>
