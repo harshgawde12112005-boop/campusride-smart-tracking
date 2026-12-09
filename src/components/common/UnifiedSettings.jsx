@@ -140,7 +140,31 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
   };
 
   const handleDownloadPass = () => {
-    showToast('Digital Transit Pass downloaded (PDF format)!');
+    const passHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+      <div style="max-width:420px;border:2px solid #005A50;border-radius:12px;padding:20px;">
+        <h2 style="color:#005A50;margin:0 0 8px;">CDGI CampusRide Digital Pass</h2>
+        <p><strong>Name:</strong> ${name}</p>
+        <p><strong>Email:</strong> ${email}</p>
+        <p><strong>Role:</strong> ${role.toUpperCase()}</p>
+        <p><strong>Route:</strong> ${selectedRouteObj.routeName} (${selectedRouteObj.origin} - CDGI)</p>
+        <p><strong>Boarding Stop:</strong> ${selectedStop}</p>
+        <p><strong>Shift:</strong> ${preferredShift}</p>
+      </div>
+    </body></html>`;
+    try {
+      const blob = new Blob([passHtml], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'campusride-transit-pass.html';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch {
+      return;
+    }
+    showToast('Digital Transit Pass downloaded!');
   };
 
   return (

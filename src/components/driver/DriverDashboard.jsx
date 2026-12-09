@@ -743,22 +743,43 @@ export function DriverDashboard({ user, currentTab = null, onTabChange = null, o
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Fuel size={24} color="#005A50" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Diesel Fuel Tank</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: 0 }}>{inspection.fuelLevel}%</p>
-                  <small style={{ color: '#059669' }}>Sufficient for 180 km</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: '0 0 8px' }}>{inspection.fuelLevel}%</p>
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    value={inspection.fuelLevel}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, fuelLevel: Number(e.target.value) }))}
+                    style={{ width: '100%' }}
+                  />
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Gauge size={24} color="#0284c7" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Tire Pressure</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: 0 }}>{inspection.tirePressure} PSI</p>
-                  <small style={{ color: '#059669' }}>All 6 tires nominal</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: '0 0 8px' }}>{inspection.tirePressure} PSI</p>
+                  <input
+                    type="range"
+                    min="26"
+                    max="42"
+                    value={inspection.tirePressure}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, tirePressure: Number(e.target.value) }))}
+                    style={{ width: '100%' }}
+                  />
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Wrench size={24} color="#F26A21" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Engine & Brakes</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#059669', margin: 0 }}>{inspection.engineStatus}</p>
-                  <small style={{ color: '#64748b' }}>Serviced 3 days ago</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: inspection.engineStatus === 'PASSED' ? '#059669' : '#ea580c', margin: '0 0 8px' }}>{inspection.engineStatus}</p>
+                  <select
+                    value={inspection.engineStatus}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, engineStatus: e.target.value }))}
+                    style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}
+                  >
+                    <option value="PASSED">PASSED</option>
+                    <option value="SERVICE">SERVICE REQUIRED</option>
+                  </select>
                 </div>
               </div>
 

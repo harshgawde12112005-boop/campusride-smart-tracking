@@ -14,7 +14,10 @@ import { setAuthToken } from '../../utils/apiClient';
 import './login.css';
 
 export function Login({ onLoginSuccess }) {
-  const [role, setRole] = useState('student'); // 'student' | 'admin' | 'driver'
+  const [role, setRole] = useState('student');
+  const [authMode, setAuthMode] = useState('login');
+  const [fullName, setFullName] = useState('');
+  const [department, setDepartment] = useState('CSE - 2nd Year');
   const [email, setEmail] = useState('harsh_gawde@cdgi.edu.in');
   const [password, setPassword] = useState('student123');
   const [showPassword, setShowPassword] = useState(false);
@@ -109,10 +112,15 @@ export function Login({ onLoginSuccess }) {
 
     setIsSubmitting(true);
     try {
-      const response = await fetch('/api/auth/login', {
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const bodyPayload = authMode === 'register'
+        ? { name: fullName, email, password, department }
+        : { email, password, role };
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, role })
+        body: JSON.stringify(bodyPayload)
       });
 
       if (response.ok) {
@@ -124,18 +132,18 @@ export function Login({ onLoginSuccess }) {
         }
       }
 
-      if (response.status === 400 || response.status === 401) {
+      if (response.status >= 400 && response.status < 500) {
         const errData = await response.json().catch(() => null);
         setAuthError(errData?.message || 'Invalid credentials.');
         return;
       }
 
       if (onLoginSuccess) {
-        onLoginSuccess(buildLocalProfile(role, email));
+        onLoginSuccess(buildLocalProfile(authMode === 'register' ? 'student' : role, email));
       }
     } catch {
       if (onLoginSuccess) {
-        onLoginSuccess(buildLocalProfile(role, email));
+        onLoginSuccess(buildLocalProfile(authMode === 'register' ? 'student' : role, email));
       }
     } finally {
       setIsSubmitting(false);
@@ -167,42 +175,75 @@ export function Login({ onLoginSuccess }) {
           </div>
 
           <div className="form-intro">
-            <h2>Welcome Back!</h2>
-            <p>Sign in to access your college transit portal and live schedules.</p>
+            <h2>{authMode === 'register' ? 'Create Student Account' : 'Welcome Back!'}</h2>
+            <p>
+              {authMode === 'register'
+                ? 'Register your CDGI student transit pass in one step.'
+                : 'Sign in to access your college transit portal and live schedules.'}
+            </p>
           </div>
 
-          {/* Role Pill Switcher */}
-          <div className="role-segmented-control">
-            <button
-              type="button"
-              className={`role-tab ${role === 'student' ? 'active' : ''}`}
-              onClick={() => handleRoleChange('student')}
-            >
-              <GraduationCap size={15} />
-              <span>Student / Faculty</span>
-            </button>
+          {authMode === 'login' && (
+            <div className="role-segmented-control">
+              <button
+                type="button"
+                className={`role-tab ${role === 'student' ? 'active' : ''}`}
+                onClick={() => handleRoleChange('student')}
+              >
+                <GraduationCap size={15} />
+                <span>Student / Faculty</span>
+              </button>
 
-            <button
-              type="button"
-              className={`role-tab ${role === 'admin' ? 'active' : ''}`}
-              onClick={() => handleRoleChange('admin')}
-            >
-              <ShieldCheck size={15} />
-              <span>Admin</span>
-            </button>
+              <button
+                type="button"
+                className={`role-tab ${role === 'admin' ? 'active' : ''}`}
+                onClick={() => handleRoleChange('admin')}
+              >
+                <ShieldCheck size={15} />
+                <span>Admin</span>
+              </button>
 
-            <button
-              type="button"
-              className={`role-tab ${role === 'driver' ? 'active' : ''}`}
-              onClick={() => handleRoleChange('driver')}
-            >
-              <Bus size={15} />
-              <span>Driver</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                className={`role-tab ${role === 'driver' ? 'active' : ''}`}
+                onClick={() => handleRoleChange('driver')}
+              >
+                <Bus size={15} />
+                <span>Driver</span>
+              </button>
+            </div>
+          )}
 
-          {/* Form */}
           <form onSubmit={handleSubmit} className="simple-auth-form">
+            {authMode === 'register' && (
+              <>
+                <div className="input-group">
+                  <label>Full Name</label>
+                  <div className="input-field-wrap">
+                    <User size={16} className="field-icon" />
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Rohan Verma"
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="input-group">
+                  <label>Department & Year</label>
+                  <div className="input-field-wrap">
+                    <GraduationCap size={16} className="field-icon" />
+                    <input
+                      type="text"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      placeholder="CSE - 2nd Year"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
             <div className="input-group">
               <label>College ID or Email</label>
               <div className="input-field-wrap">
@@ -257,9 +298,42 @@ export function Login({ onLoginSuccess }) {
             )}
 
             <button type="submit" className="btn-signin-primary" disabled={isSubmitting}>
-              <span>{isSubmitting ? 'Signing In...' : `Sign In as ${role === 'admin' ? 'Administrator' : role === 'driver' ? 'Driver Pilot' : 'Student'}`}</span>
+              <span>
+                {isSubmitting
+                  ? 'Please wait...'
+                  : authMode === 'register'
+                    ? 'Register Student Account'
+                    : `Sign In as ${role === 'admin' ? 'Administrator' : role === 'driver' ? 'Driver Pilot' : 'Student'}`}
+              </span>
               <ArrowRight size={16} />
             </button>
+
+            <div style={{ textAlign: 'center', marginTop: '10px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  if (authMode === 'login') {
+                    setAuthMode('register');
+                    setEmail('');
+                    setPassword('');
+                  } else {
+                    setAuthMode('login');
+                    handleRoleChange(role);
+                  }
+                }}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#005A50',
+                  fontWeight: 700,
+                  fontSize: '12.5px',
+                  cursor: 'pointer'
+                }}
+              >
+                {authMode === 'login' ? 'New Student? Create Transit Account' : 'Already registered? Back to Sign In'}
+              </button>
+            </div>
           </form>
 
           {/* Quick 1-Click Demo Buttons */}

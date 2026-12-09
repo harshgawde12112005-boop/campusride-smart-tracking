@@ -26,7 +26,8 @@ import {
   Info,
   ShieldCheck,
   Menu,
-  X
+  X,
+  Trash2
 } from "lucide-react";
 import { CampusRideLogo } from "../common/BrandLogos";
 import LiveLeafletMap from "../common/LiveLeafletMap";
@@ -294,6 +295,7 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
   const [query, setQuery] = useState("");
   const [buses, setBuses] = useState(initialBuses);
   const [routesList, setRoutesList] = useState(CDGI_ROUTES);
+  const [routeFilter, setRouteFilter] = useState("");
   const [selectedBus, setSelectedBus] = useState(1);
   const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [liveEta, setLiveEta] = useState(null);
@@ -417,6 +419,23 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
     setNotifications((prev) => prev.map((item) => ({ ...item, unread: false })));
     fetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => null);
   };
+
+  const deleteNotification = (notifId) => {
+    setNotifications((prev) => prev.filter((item) => item.id !== notifId));
+    fetch(`/api/notifications/${notifId}`, { method: 'DELETE' }).catch(() => null);
+  };
+
+  const filteredRoutes = useMemo(() => {
+    const q = routeFilter.trim().toLowerCase();
+    if (!q) return routesList;
+    return routesList.filter(
+      (r) =>
+        String(r.routeName || '').toLowerCase().includes(q) ||
+        String(r.origin || '').toLowerCase().includes(q) ||
+        String(r.busNumber || '').toLowerCase().includes(q) ||
+        String(r.driverName || '').toLowerCase().includes(q)
+    );
+  }, [routesList, routeFilter]);
 
   const searchResults = useMemo(() => {
     return searchTransitStops(query);
@@ -992,8 +1011,24 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                   ← Back to Dashboard
                 </button>
               </div>
+              <div style={{ marginBottom: '14px' }}>
+                <input
+                  type="text"
+                  value={routeFilter}
+                  onChange={(e) => setRouteFilter(e.target.value)}
+                  placeholder="Filter routes by name, origin, bus, or driver..."
+                  style={{
+                    width: '100%',
+                    maxWidth: '420px',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '13px'
+                  }}
+                />
+              </div>
               <div className="subpage-routes-grid">
-                {routesList.map((r) => (
+                {filteredRoutes.map((r) => (
                   <div key={r.id} className="panel-white-card" style={{ padding: "18px" }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1081,9 +1116,22 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                         <p style={{ fontSize: "12px", color: "#64748b" }}>{n.desc}</p>
                       </div>
                     </div>
-                    <span style={{ fontSize: "11px", fontWeight: 700, color: n.unread ? "#ea580c" : "#059669" }}>
-                      {n.unread ? "Unread" : "Read"}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ fontSize: "11px", fontWeight: 700, color: n.unread ? "#ea580c" : "#059669" }}>
+                        {n.unread ? "Unread" : "Read"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteNotification(n.id);
+                        }}
+                        title="Delete notification"
+                        style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '4px' }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

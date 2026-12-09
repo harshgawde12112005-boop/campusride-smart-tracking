@@ -64,7 +64,7 @@ const initialSeed = {
   ]
 };
 
-export default function AdminDashboard({ user, currentTab = null, onTabChange = null, onLogout, onUpdateUser, onSwitchToStudent }) {
+export default function AdminDashboard({ user, currentTab = null, onTabChange = null, onLogout, onUpdateUser, onSwitchToStudent, onSwitchToDriver }) {
   const [internalTab, setInternalTab] = useState('dashboard');
   const activeTab = currentTab || internalTab;
   const selectTab = (tab) => {
@@ -458,6 +458,39 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
     showToast(`${bus.number} status changed to ${nextStatus}`);
   };
 
+  const handleToggleStudentBoarding = async (student) => {
+    const nextStatus = student.boardingStatus === 'Boarded' ? 'Waiting' : 'Boarded';
+    setData(prev => ({
+      ...prev,
+      students: prev.students.map(x => (x.id === student.id ? { ...x, boardingStatus: nextStatus } : x))
+    }));
+    fetch(`/api/students/${student.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ boardingStatus: nextStatus })
+    }).catch(() => null);
+    showToast(`${student.name} marked ${nextStatus}`);
+  };
+
+  const handleDeleteRoute = (route) => {
+    fetch(`/api/routes/${route.id}`, { method: 'DELETE' }).catch(() => null);
+    setData(prev => ({ ...prev, routes: prev.routes.filter(x => x.id !== route.id) }));
+    showToast(`Removed ${route.routeName || route.name}`);
+  };
+
+  const handleDeleteNotification = (notifId) => {
+    fetch(`/api/notifications/${notifId}`, { method: 'DELETE' }).catch(() => null);
+    setData(prev => ({
+      ...prev,
+      recentNotifications: prev.recentNotifications.filter(n => n.id !== notifId)
+    }));
+    showToast('Notification removed');
+  };
+
+  const handleDownloadCsvReport = () => {
+    window.open('/api/export/report?format=csv', '_blank');
+  };
+
   const handleAddStudent = async (e) => {
     e.preventDefault();
     if (!newStudent.name.trim()) return;
@@ -624,6 +657,18 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
               </button>
             )}
 
+            {onSwitchToDriver && (
+              <button
+                type="button"
+                className="role-switcher-pill-btn"
+                onClick={onSwitchToDriver}
+                title="Switch to Driver Dashboard View"
+              >
+                <BusIcon size={15} />
+                <span>Driver View</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="topbar-bell-btn"
@@ -691,7 +736,7 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                 </div>
                 <div className="admin-date-badge">
                   <Clock size={14} />
-                  <span>12 Oct 2026, Mon, 10:24 AM</span>
+                  <span>{new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', weekday: 'short' })}</span>
                 </div>
               </div>
 
@@ -878,7 +923,7 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                       </thead>
                       <tbody>
                         {filteredBuses.map((b) => (
-                          <tr key={b.id}>
+                          <tr key={b.id} style={{ cursor: 'pointer' }} onClick={() => selectTab('tracking')}>
                             <td><strong>{b.number}</strong></td>
                             <td>{b.route}</td>
                             <td>{b.location}</td>
@@ -1115,6 +1160,7 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                       <th>Total Stops</th>
                       <th>Performance</th>
                       <th>Status</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1132,6 +1178,16 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                           <td>{rStopsCount} stops</td>
                           <td>{rPerf}% on-time</td>
                           <td><span className="status-tag tag-green">{r.status || 'Active'}</span></td>
+                          <td>
+                            <button
+                              type="button"
+                              style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}
+                              onClick={() => handleDeleteRoute(r)}
+                              title="Delete route"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </td>
                         </tr>
                       );
                     })}
@@ -1203,9 +1259,14 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                     Transit performance metrics and ridership analytics for CDGI Campus
                   </p>
                 </div>
-                <button type="button" className="btn-primary-admin" onClick={() => window.print()}>
-                  <FileDown size={16} /> Export Report
-                </button>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button type="button" className="btn-primary-admin" onClick={handleDownloadCsvReport}>
+                    <FileDown size={16} /> Export CSV
+                  </button>
+                  <button type="button" className="btn-primary-admin" onClick={() => window.print()}>
+                    <FileDown size={16} /> Print Report
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
@@ -1281,14 +1342,24 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
 
               <div className="panel-white-card">
                 {data.recentNotifications.map((n) => (
-                  <div key={n.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 0', borderBottom: '1px solid #f1f5f9' }}>
-                    <div className={`notif-icon-box ${n.color}`} style={{ width: '32px', height: '32px' }}>
-                      <n.icon size={16} />
+                  <div key={n.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '14px 0', borderBottom: '1px solid #f1f5f9' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div className={`notif-icon-box ${n.color}`} style={{ width: '32px', height: '32px' }}>
+                        <n.icon size={16} />
+                      </div>
+                      <div>
+                        <strong style={{ fontSize: '13.5px' }}>{n.title}</strong>
+                        <p style={{ fontSize: '12px', color: '#64748b' }}>{n.detail}</p>
+                      </div>
                     </div>
-                    <div>
-                      <strong style={{ fontSize: '13.5px' }}>{n.title}</strong>
-                      <p style={{ fontSize: '12px', color: '#64748b' }}>{n.detail}</p>
-                    </div>
+                    <button
+                      type="button"
+                      style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}
+                      onClick={() => handleDeleteNotification(n.id)}
+                      title="Delete notification"
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   </div>
                 ))}
               </div>
@@ -1323,7 +1394,18 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                         <td>{s.name}</td>
                         <td>{s.department}</td>
                         <td>{s.bus}</td>
-                        <td><span className="status-tag tag-green">Verified</span></td>
+                        <td>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleStudentBoarding(s)}
+                            style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer' }}
+                            title="Click to toggle boarding status"
+                          >
+                            <span className={`status-tag ${(s.boardingStatus || 'Boarded') === 'Boarded' ? 'tag-green' : 'tag-yellow'}`}>
+                              {s.boardingStatus || 'Boarded'}
+                            </span>
+                          </button>
+                        </td>
                         <td>
                           <button
                             type="button"

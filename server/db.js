@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const dbPath = path.join(__dirname, 'campusride.db');
+const dbPath = process.env.CAMPUSRIDE_DB_PATH || path.join(__dirname, 'campusride.db');
 const csvPath = path.resolve(__dirname, '../src/data/cdgi_bus_routes.csv');
 
 const db = new DatabaseSync(dbPath);
@@ -244,6 +244,8 @@ function ensureColumn(tableName, columnName, definition) {
 }
 
 ensureColumn('students', 'password_hash', 'TEXT');
+ensureColumn('students', 'boarding_status', "TEXT DEFAULT 'Boarded'");
+ensureColumn('students', 'stop_name', "TEXT DEFAULT 'CDGI Main Gate'");
 ensureColumn('drivers', 'email', 'TEXT');
 ensureColumn('drivers', 'password_hash', 'TEXT');
 

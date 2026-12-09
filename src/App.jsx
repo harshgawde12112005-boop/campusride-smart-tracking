@@ -226,6 +226,7 @@ function App() {
         onLogout={handleLogout}
         onUpdateUser={handleUpdateUser}
         onSwitchToStudent={() => switchRole("student")}
+        onSwitchToDriver={() => switchRole("driver")}
       />
     );
   }

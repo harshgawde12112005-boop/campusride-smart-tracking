@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import db, { hashPassword, verifyPassword } from './db.js';
@@ -245,6 +247,27 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/auth/change-password', (req, res) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ ok: false, message: 'Unauthorized' });
+  }
+  const { newPassword = '' } = req.body || {};
+  const cleanPassword = String(newPassword).trim();
+  if (cleanPassword.length < 4) {
+    return res.status(400).json({ ok: false, message: 'Password must be at least 4 characters' });
+  }
+  const nextHash = hashPassword(cleanPassword);
+  if (session.role === 'admin') {
+    db.prepare('UPDATE admins SET password_hash = ? WHERE admin_id = ?').run(nextHash, session.user_id);
+  } else if (session.role === 'driver') {
+    db.prepare('UPDATE drivers SET password_hash = ? WHERE driver_id = ?').run(nextHash, session.user_id);
+  } else {
+    db.prepare('UPDATE students SET password_hash = ? WHERE student_id = ?').run(nextHash, session.user_id);
+  }
+  res.json({ ok: true });
+});
+
 app.get('/api/buses', (req, res) => {
   const rows = db.prepare(`
     SELECT
@@ -269,6 +292,71 @@ app.get('/api/buses', (req, res) => {
     ORDER BY b.bus_id ASC
   `).all();
   res.json({ ok: true, buses: rows });
+});
+
+app.get('/api/buses/:id', (req, res) => {
+  const busId = Number(req.params.id);
+  const row = db.prepare(`
+    SELECT
+      b.bus_id AS id,
+      b.bus_number AS number,
+      b.registration_number AS registrationNumber,
+      b.capacity,
+      b.status,
+      b.current_location AS location,
+      b.last_updated AS time,
+      COALESCE(d.full_name, 'Assigned Driver') AS driver,
+      COALESCE(d.phone, '+91 9826014120') AS phone,
+      COALESCE(r.route_id, 1) AS routeId,
+      COALESCE(r.route_name, 'Route 1') AS route
+    FROM buses b
+    LEFT JOIN bus_assignments ba ON ba.bus_id = b.bus_id
+    LEFT JOIN drivers d ON d.driver_id = ba.driver_id
+    LEFT JOIN routes r ON r.route_id = ba.route_id
+    WHERE b.bus_id = ?
+    LIMIT 1
+  `).get(busId);
+  if (!row) {
+    return res.status(404).json({ ok: false, message: 'Bus not found' });
+  }
+  res.json({ ok: true, bus: row });
+});
+
+app.post('/api/buses/:id/location', (req, res) => {
+  const busId = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM buses WHERE bus_id = ?').get(busId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Bus not found' });
+  }
+  const { location, status, latitude, longitude, speed = 36 } = req.body || {};
+  const nextLocation = location || existing.current_location;
+  const nextStatus = status || existing.status;
+
+  db.prepare('UPDATE buses SET current_location = ?, status = ?, last_updated = ? WHERE bus_id = ?').run(
+    nextLocation,
+    nextStatus,
+    'Just now',
+    busId
+  );
+
+  if (latitude !== undefined && longitude !== undefined) {
+    const trip = db.prepare(`
+      SELECT t.trip_id FROM trips t
+      JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+      WHERE ba.bus_id = ?
+      ORDER BY t.trip_id DESC LIMIT 1
+    `).get(busId);
+    if (trip) {
+      db.prepare('INSERT INTO live_tracking (trip_id, latitude, longitude, speed) VALUES (?, ?, ?, ?)').run(
+        trip.trip_id,
+        Number(latitude),
+        Number(longitude),
+        Number(speed)
+      );
+    }
+  }
+
+  res.json({ ok: true, bus: { id: busId, number: existing.bus_number, location: nextLocation, status: nextStatus } });
 });
 
 app.post('/api/buses', (req, res) => {
@@ -510,6 +598,79 @@ app.post('/api/routes', (req, res) => {
   });
 });
 
+app.patch('/api/routes/:id', (req, res) => {
+  const routeId = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM routes WHERE route_id = ?').get(routeId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Route not found' });
+  }
+  const { routeName, startLocation, endLocation, status } = req.body || {};
+  db.prepare(
+    'UPDATE routes SET route_name = ?, start_location = ?, end_location = ?, status = ? WHERE route_id = ?'
+  ).run(
+    routeName || existing.route_name,
+    startLocation || existing.start_location,
+    endLocation || existing.end_location,
+    status || existing.status,
+    routeId
+  );
+  res.json({ ok: true });
+});
+
+app.delete('/api/routes/:id', (req, res) => {
+  const routeId = Number(req.params.id);
+  const existing = db.prepare('SELECT route_name FROM routes WHERE route_id = ?').get(routeId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Route not found' });
+  }
+  db.prepare('DELETE FROM eta_training_observations WHERE route_id = ?').run(routeId);
+  db.prepare('DELETE FROM route_stop_schedules WHERE route_id = ?').run(routeId);
+  db.prepare('DELETE FROM route_stops WHERE route_id = ?').run(routeId);
+  db.prepare('DELETE FROM live_tracking WHERE trip_id IN (SELECT trip_id FROM trips WHERE assignment_id IN (SELECT assignment_id FROM bus_assignments WHERE route_id = ?))').run(routeId);
+  db.prepare('DELETE FROM trips WHERE assignment_id IN (SELECT assignment_id FROM bus_assignments WHERE route_id = ?)').run(routeId);
+  db.prepare('DELETE FROM bus_assignments WHERE route_id = ?').run(routeId);
+  db.prepare('DELETE FROM routes WHERE route_id = ?').run(routeId);
+  logActivity(`Route removed: ${existing.route_name}`, 'Admin route update', 'alert', 'orange');
+  res.json({ ok: true });
+});
+
+app.get('/api/stops/search', (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  let rows = db.prepare(`
+    SELECT
+      s.stop_id AS id,
+      s.stop_name AS stopName,
+      s.latitude,
+      s.longitude,
+      r.route_id AS routeNumber,
+      r.route_name AS routeName,
+      COALESCE(b.bus_number, 'Bus #' || r.route_id) AS busNumber,
+      COALESCE(d.full_name, 'Assigned Driver') AS driverName,
+      rs.stop_order AS stopNumber,
+      MAX(CASE WHEN sch.schedule_kind = 'MorningPickup' THEN sch.scheduled_time END) AS morningPickup,
+      MAX(CASE WHEN sch.schedule_kind = 'EveningDropoff' THEN sch.scheduled_time END) AS eveningDropoff
+    FROM route_stops rs
+    JOIN stops s ON s.stop_id = rs.stop_id
+    JOIN routes r ON r.route_id = rs.route_id
+    LEFT JOIN bus_assignments ba ON ba.route_id = r.route_id
+    LEFT JOIN buses b ON b.bus_id = ba.bus_id
+    LEFT JOIN drivers d ON d.driver_id = ba.driver_id
+    LEFT JOIN route_stop_schedules sch ON sch.route_id = rs.route_id AND sch.stop_id = rs.stop_id
+    GROUP BY rs.route_id, rs.stop_id
+    ORDER BY r.route_id ASC, rs.stop_order ASC
+  `).all();
+
+  if (q) {
+    rows = rows.filter((row) =>
+      String(row.stopName).toLowerCase().includes(q)
+      || String(row.routeName).toLowerCase().includes(q)
+      || String(row.busNumber).toLowerCase().includes(q)
+      || String(row.driverName).toLowerCase().includes(q)
+    );
+  }
+  res.json({ ok: true, count: rows.length, stops: rows.slice(0, 50) });
+});
+
 app.get('/api/stops', (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 100, 500);
   const q = String(req.query.q || '').trim().toLowerCase();
@@ -612,6 +773,46 @@ app.post('/api/stops', (req, res) => {
   });
 });
 
+app.delete('/api/stops/:id', (req, res) => {
+  const stopId = Number(req.params.id);
+  db.prepare('DELETE FROM route_stop_schedules WHERE stop_id = ?').run(stopId);
+  db.prepare('DELETE FROM route_stops WHERE stop_id = ?').run(stopId);
+  db.prepare('DELETE FROM stops WHERE stop_id = ?').run(stopId);
+  res.json({ ok: true });
+});
+
+app.get('/api/assignments', (req, res) => {
+  const rows = db.prepare(`
+    SELECT
+      ba.assignment_id AS id,
+      ba.assignment_date AS assignmentDate,
+      ba.status,
+      b.bus_id AS busId,
+      b.bus_number AS busNumber,
+      d.driver_id AS driverId,
+      d.full_name AS driverName,
+      r.route_id AS routeId,
+      r.route_name AS routeName
+    FROM bus_assignments ba
+    JOIN buses b ON b.bus_id = ba.bus_id
+    JOIN drivers d ON d.driver_id = ba.driver_id
+    JOIN routes r ON r.route_id = ba.route_id
+    ORDER BY ba.assignment_id ASC
+  `).all();
+  res.json({ ok: true, assignments: rows });
+});
+
+app.post('/api/assignments', (req, res) => {
+  const { busId, driverId, routeId } = req.body || {};
+  if (!busId || !driverId || !routeId) {
+    return res.status(400).json({ ok: false, message: 'busId, driverId, and routeId are required' });
+  }
+  const result = db.prepare(
+    'INSERT INTO bus_assignments (bus_id, driver_id, route_id, assignment_date, status) VALUES (?, ?, ?, ?, ?)'
+  ).run(Number(busId), Number(driverId), Number(routeId), new Date().toISOString().slice(0, 10), 'Active');
+  res.status(201).json({ ok: true, assignmentId: Number(result.lastInsertRowid) });
+});
+
 app.get('/api/drivers', (req, res) => {
   const rows = db.prepare(`
     SELECT
@@ -632,6 +833,21 @@ app.get('/api/drivers', (req, res) => {
   res.json({ ok: true, drivers: rows });
 });
 
+app.patch('/api/drivers/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM drivers WHERE driver_id = ?').get(id);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Driver not found' });
+  }
+  const { phone, status } = req.body || {};
+  db.prepare('UPDATE drivers SET phone = ?, status = ? WHERE driver_id = ?').run(
+    phone || existing.phone,
+    status || existing.status,
+    id
+  );
+  res.json({ ok: true });
+});
+
 app.get('/api/students', (req, res) => {
   const rows = db.prepare(`
     SELECT
@@ -642,7 +858,9 @@ app.get('/api/students', (req, res) => {
       phone,
       department,
       year_of_study AS yearOfStudy,
-      bus_number AS bus
+      bus_number AS bus,
+      COALESCE(boarding_status, 'Boarded') AS boardingStatus,
+      COALESCE(stop_name, 'CDGI Main Gate') AS stopName
     FROM students
     ORDER BY student_id ASC
   `).all();
@@ -650,7 +868,7 @@ app.get('/api/students', (req, res) => {
 });
 
 app.post('/api/students', (req, res) => {
-  const { name = '', email = '', phone = '', department = 'CSE - 1st Year', bus = 'Bus #1', yearOfStudy = 1 } = req.body || {};
+  const { name = '', email = '', phone = '', department = 'CSE - 1st Year', bus = 'Bus #1', yearOfStudy = 1, boardingStatus = 'Waiting', stopName = 'CDGI Main Gate' } = req.body || {};
   const cleanName = String(name).trim();
   if (!cleanName) {
     return res.status(400).json({ ok: false, message: 'Student name is required' });
@@ -662,8 +880,8 @@ app.post('/api/students', (req, res) => {
 
   try {
     const result = db.prepare(
-      'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(rollNumber, cleanName, cleanEmail, phone || '+91 98260 00000', department, Number(yearOfStudy) || 1, bus, passHash);
+      'INSERT INTO students (roll_number, full_name, email, phone, department, year_of_study, bus_number, password_hash, boarding_status, stop_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(rollNumber, cleanName, cleanEmail, phone || '+91 98260 00000', department, Number(yearOfStudy) || 1, bus, passHash, boardingStatus, stopName);
     const id = Number(result.lastInsertRowid);
     logActivity(`Student pass issued: ${cleanName}`, `${rollNumber} • ${bus}`, 'student', 'blue');
     res.status(201).json({
@@ -676,7 +894,9 @@ app.post('/api/students', (req, res) => {
         phone: phone || '+91 98260 00000',
         department,
         yearOfStudy: Number(yearOfStudy) || 1,
-        bus
+        bus,
+        boardingStatus,
+        stopName
       }
     });
   } catch (error) {
@@ -690,11 +910,19 @@ app.patch('/api/students/:id', (req, res) => {
   if (!existing) {
     return res.status(404).json({ ok: false, message: 'Student not found' });
   }
-  const { name, department, bus } = req.body || {};
+  const { name, department, bus, boardingStatus, stopName } = req.body || {};
+  const nextBoarding = boardingStatus || existing.boarding_status || 'Boarded';
   db.prepare(
-    'UPDATE students SET full_name = ?, department = ?, bus_number = ? WHERE student_id = ?'
-  ).run(name || existing.full_name, department || existing.department, bus || existing.bus_number, id);
-  res.json({ ok: true });
+    'UPDATE students SET full_name = ?, department = ?, bus_number = ?, boarding_status = ?, stop_name = ? WHERE student_id = ?'
+  ).run(
+    name || existing.full_name,
+    department || existing.department,
+    bus || existing.bus_number,
+    nextBoarding,
+    stopName || existing.stop_name || 'CDGI Main Gate',
+    id
+  );
+  res.json({ ok: true, boardingStatus: nextBoarding });
 });
 
 app.delete('/api/students/:id', (req, res) => {
@@ -889,6 +1117,71 @@ app.get('/api/tracking/live', (req, res) => {
   res.json({ ok: true, buses: rows });
 });
 
+app.get('/api/buses/:id', (req, res) => {
+  const busId = Number(req.params.id);
+  const row = db.prepare(`
+    SELECT
+      b.bus_id AS id,
+      b.bus_number AS number,
+      b.registration_number AS registrationNumber,
+      b.capacity,
+      b.status,
+      b.current_location AS location,
+      b.last_updated AS time,
+      COALESCE(d.full_name, 'Assigned Driver') AS driver,
+      COALESCE(d.phone, '+91 9826014120') AS phone,
+      COALESCE(r.route_id, 1) AS routeId,
+      COALESCE(r.route_name, 'Route 1') AS route
+    FROM buses b
+    LEFT JOIN bus_assignments ba ON ba.bus_id = b.bus_id
+    LEFT JOIN drivers d ON d.driver_id = ba.driver_id
+    LEFT JOIN routes r ON r.route_id = ba.route_id
+    WHERE b.bus_id = ?
+    LIMIT 1
+  `).get(busId);
+  if (!row) {
+    return res.status(404).json({ ok: false, message: 'Bus not found' });
+  }
+  res.json({ ok: true, bus: row });
+});
+
+app.post('/api/buses/:id/location', (req, res) => {
+  const busId = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM buses WHERE bus_id = ?').get(busId);
+  if (!existing) {
+    return res.status(404).json({ ok: false, message: 'Bus not found' });
+  }
+  const { location, status, latitude, longitude, speed = 36 } = req.body || {};
+  const nextLocation = location || existing.current_location;
+  const nextStatus = status || existing.status;
+
+  db.prepare('UPDATE buses SET current_location = ?, status = ?, last_updated = ? WHERE bus_id = ?').run(
+    nextLocation,
+    nextStatus,
+    'Just now',
+    busId
+  );
+
+  if (latitude !== undefined && longitude !== undefined) {
+    const trip = db.prepare(`
+      SELECT t.trip_id FROM trips t
+      JOIN bus_assignments ba ON ba.assignment_id = t.assignment_id
+      WHERE ba.bus_id = ?
+      ORDER BY t.trip_id DESC LIMIT 1
+    `).get(busId);
+    if (trip) {
+      db.prepare('INSERT INTO live_tracking (trip_id, latitude, longitude, speed) VALUES (?, ?, ?, ?)').run(
+        trip.trip_id,
+        Number(latitude),
+        Number(longitude),
+        Number(speed)
+      );
+    }
+  }
+
+  res.json({ ok: true, bus: { id: busId, number: existing.bus_number, location: nextLocation, status: nextStatus } });
+});
+
 app.get('/api/tracking/:tripId', (req, res) => {
   const tripId = Number(req.params.tripId);
   const points = db.prepare(
@@ -939,6 +1232,33 @@ app.get('/api/eta/:routeId', (req, res) => {
     etaMinutes,
     delayMinutes: obs?.delay_minutes || 0,
     speedKmph: obs?.current_speed_kmph || 38
+  });
+});
+
+app.post('/api/eta/predict', (req, res) => {
+  const body = req.body || {};
+  const routeId = Number(body.routeId || body.route_id || 1);
+  const speed = Math.max(10, Number(body.currentSpeedKmph || body.current_speed_kmph || 36));
+  const distance = Math.max(0.5, Number(body.distanceToTargetKm || body.distance_to_target_km || 8.5));
+  const trafficLevel = Number(body.trafficLevel || body.traffic_level || 2);
+  const obs = db.prepare(
+    'SELECT historical_avg_time_mins, delay_minutes FROM eta_training_observations WHERE route_id = ? ORDER BY observation_id DESC LIMIT 1'
+  ).get(routeId);
+
+  const historical = obs?.historical_avg_time_mins || (distance / speed) * 60;
+  const trafficPenalty = trafficLevel >= 3 ? 3.5 : trafficLevel === 2 ? 1.5 : 0;
+  const travelEstimate = (distance / speed) * 60;
+  const predictedEtaMinutes = Math.max(1, Number((travelEstimate * 0.55 + historical * 0.45 + trafficPenalty).toFixed(1)));
+  const predictedDelayMinutes = Number(Math.max(0, predictedEtaMinutes - historical).toFixed(1));
+  const status = predictedDelayMinutes <= 3 ? 'On Time' : predictedDelayMinutes <= 8 ? 'Slightly Delayed' : 'Delayed';
+
+  res.json({
+    ok: true,
+    routeId,
+    predictedEtaMinutes,
+    predictedDelayMinutes,
+    status,
+    source: obs ? 'sqlite-eta-history' : 'heuristic'
   });
 });
 
@@ -1077,6 +1397,34 @@ app.get('/api/analytics/overview', (req, res) => {
       reliability
     }
   });
+});
+
+app.get('/api/export/report', (req, res) => {
+  const routes = db.prepare(`
+    SELECT
+      r.route_name AS routeName,
+      r.start_location AS origin,
+      r.end_location AS destination,
+      COUNT(rs.stop_id) AS totalStops,
+      COALESCE(b.bus_number, 'Unassigned') AS busNumber,
+      COALESCE(b.status, 'On Time') AS busStatus
+    FROM routes r
+    LEFT JOIN route_stops rs ON rs.route_id = r.route_id
+    LEFT JOIN bus_assignments ba ON ba.route_id = r.route_id
+    LEFT JOIN buses b ON b.bus_id = ba.bus_id
+    GROUP BY r.route_id
+    ORDER BY r.route_id ASC
+  `).all();
+
+  if (req.query.format === 'csv') {
+    const header = 'Route,Origin,Destination,Stops,Bus,Status';
+    const lines = routes.map((r) => `"${r.routeName}","${r.origin}","${r.destination}",${r.totalStops},"${r.busNumber}","${r.busStatus}"`);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="campusride-fleet-report.csv"');
+    return res.send([header, ...lines].join('\n'));
+  }
+
+  res.json({ ok: true, generatedAt: new Date().toISOString(), routes });
 });
 
 app.get('/api/notifications', (req, res) => {
@@ -1238,6 +1586,11 @@ app.use((err, req, res, next) => {
   res.status(500).json({ ok: false, message: err?.message || 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`CampusRide API listening on http://localhost:${PORT}`);
-});
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  app.listen(PORT, () => {
+    console.log(`CampusRide API listening on http://localhost:${PORT}`);
+  });
+}
+
+export default app;
