@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   User,
   ShieldCheck,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { CampusRideLogo, CdgiEmblem } from './BrandLogos';
 import { CDGI_ROUTES, CDGI_ALL_STOPS } from '../../data/transitDatabase';
+import { apiFetch } from '../../utils/apiClient';
 import './UnifiedSettings.css';
 
 export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = null }) {
@@ -60,6 +61,33 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
   const [toastMessage, setToastMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/settings')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.settings) return;
+        const s = data.settings;
+        if (s.selectedRouteId) setSelectedRouteId(s.selectedRouteId);
+        if (s.selectedStop) setSelectedStop(s.selectedStop);
+        if (s.alertWindow) setAlertWindow(s.alertWindow);
+        if (s.preferredShift) setPreferredShift(s.preferredShift);
+        if (typeof s.pushEnabled === 'boolean') setPushEnabled(s.pushEnabled);
+        if (typeof s.smsEnabled === 'boolean') setSmsEnabled(s.smsEnabled);
+        if (typeof s.parentAlerts === 'boolean') setParentAlerts(s.parentAlerts);
+        if (s.parentPhone) setParentPhone(s.parentPhone);
+        if (typeof s.trafficAlerts === 'boolean') setTrafficAlerts(s.trafficAlerts);
+        if (s.gpsInterval) setGpsInterval(s.gpsInterval);
+        if (s.geofenceRadius) setGeofenceRadius(s.geofenceRadius);
+        if (s.speedLimit) setSpeedLimit(s.speedLimit);
+        if (s.emergencyHotline) setEmergencyHotline(s.emergencyHotline);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const selectedRouteObj = CDGI_ROUTES.find(r => r.id === Number(selectedRouteId)) || CDGI_ROUTES[0];
 
   const showToast = (msg) => {
@@ -93,7 +121,7 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
       sessionStorage.setItem('cdgi_user_settings', JSON.stringify(payload));
 
       // 2. Persist to Node.js backend
-      await fetch('/api/settings', {
+      await apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -112,7 +140,31 @@ export function UnifiedSettings({ user, onLogout, onUpdateUser = null, onBack = 
   };
 
   const handleDownloadPass = () => {
-    showToast('Digital Transit Pass downloaded (PDF format)!');
+    const passHtml = `<!doctype html><html><body style="font-family:sans-serif;padding:24px;">
+      <div style="max-width:420px;border:2px solid #005A50;border-radius:12px;padding:20px;">
+        <h2 style="color:#005A50;margin:0 0 8px;">CDGI CampusRide Digital Pass</h2>
+        <p><strong>Name:</strong> ${name}</p>
+        <p><strong>Email:</strong> ${email}</p>
+        <p><strong>Role:</strong> ${role.toUpperCase()}</p>
+        <p><strong>Route:</strong> ${selectedRouteObj.routeName} (${selectedRouteObj.origin} - CDGI)</p>
+        <p><strong>Boarding Stop:</strong> ${selectedStop}</p>
+        <p><strong>Shift:</strong> ${preferredShift}</p>
+      </div>
+    </body></html>`;
+    try {
+      const blob = new Blob([passHtml], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'campusride-transit-pass.html';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch {
+      return;
+    }
+    showToast('Digital Transit Pass downloaded!');
   };
 
   return (

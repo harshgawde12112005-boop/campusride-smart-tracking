@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   LayoutDashboard,
   MapPin,
@@ -32,8 +32,17 @@ import './DriverDashboard.css';
 
 const driverAvatarUrl = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80";
 
-export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToAdmin }) {
-  const [activeTab, setActiveTab] = useState('dashboard');
+export function DriverDashboard({ user, currentTab = null, onTabChange = null, onLogout, onUpdateUser, onSwitchToStudent, onSwitchToAdmin }) {
+  const [internalTab, setInternalTab] = useState('dashboard');
+  const activeTab = currentTab || internalTab;
+  const selectTab = (tab) => {
+    if (onTabChange) {
+      onTabChange(tab);
+    } else {
+      setInternalTab(tab);
+    }
+    setProfileOpen(false);
+  };
   const [selectedRouteId, setSelectedRouteId] = useState(1);
   const [currentStopIndex, setCurrentStopIndex] = useState(3); // Aerodrum Thana
   const [tripStatus, setTripStatus] = useState('In Progress'); // 'Scheduled' | 'In Progress' | 'Completed'
@@ -44,6 +53,88 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
   const [delayMinutes, setDelayMinutes] = useState('5');
   const [delayReason, setDelayReason] = useState('Traffic Congestion');
   const [sosActive, setSosActive] = useState(false);
+  const [activeTripId, setActiveTripId] = useState(1);
+  const [inspection, setInspection] = useState({
+    fuelLevel: 86,
+    tirePressure: 34,
+    engineStatus: 'PASSED',
+    firstAidOk: true,
+    fireExtinguisherOk: true,
+    gpsOk: true,
+    emergencyExitOk: true
+  });
+  const [alerts, setAlerts] = useState([
+    {
+      id: 1,
+      title: 'Route 1 Morning Transit Operational',
+      detail: 'All 10 stops active. Follow standard pickup schedule.',
+      borderColor: '#005A50',
+      bgColor: '#f8fafc'
+    },
+    {
+      id: 2,
+      title: 'Advisory: Khandwa Road Construction',
+      detail: 'Expect minor 5-minute delays near Tejaji Nagar intersection.',
+      borderColor: '#F26A21',
+      bgColor: '#fff7ed'
+    }
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    const syncTripAndAlerts = async () => {
+      try {
+        const [tripsRes, notifRes, inspRes] = await Promise.all([
+          fetch('/api/trips/active'),
+          fetch('/api/notifications'),
+          fetch(`/api/inspections/${encodeURIComponent(busNumber)}`)
+        ]);
+        if (!active) return;
+
+        if (tripsRes.ok) {
+          const tripsJson = await tripsRes.json();
+          const matched = (tripsJson?.trips || []).find(
+            (t) => Number(t.routeId) === Number(selectedRouteId)
+          );
+          if (matched) {
+            setActiveTripId(matched.tripId);
+            setCurrentStopIndex(Math.max(0, (matched.currentStopOrder || 1) - 1));
+            setTripStatus(matched.tripStatus || 'In Progress');
+          }
+        }
+
+        if (inspRes.ok) {
+          const inspJson = await inspRes.json();
+          if (inspJson?.inspection) {
+            setInspection((prev) => ({ ...prev, ...inspJson.inspection }));
+          }
+        }
+
+        if (notifRes.ok) {
+          const notifJson = await notifRes.json();
+          const driverAlerts = (notifJson?.notifications || [])
+            .filter((n) => n.target !== 'Broadcast to all Students')
+            .map((n) => ({
+              id: n.id,
+              title: n.title,
+              detail: n.desc || n.detail,
+              borderColor: n.kind === 'alert' ? '#F26A21' : '#005A50',
+              bgColor: n.kind === 'alert' ? '#fff7ed' : '#f8fafc'
+            }));
+          if (driverAlerts.length > 0) {
+            setAlerts(driverAlerts);
+          }
+        }
+      } catch {
+        return;
+      }
+    };
+
+    syncTripAndAlerts();
+    return () => {
+      active = false;
+    };
+  }, [selectedRouteId]);
 
   // Active route from official database
   const activeRoute = useMemo(() => {
@@ -59,7 +150,8 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
     setTimeout(() => setToastMessage(''), 3200);
   };
 
-  const handleNextStop = () => {
+  const handleNextStop = async () => {
+    fetch(`/api/trips/${activeTripId}/advance`, { method: 'PATCH' }).catch(() => null);
     if (currentStopIndex < activeRoute.stops.length - 1) {
       const nextIdx = currentStopIndex + 1;
       setCurrentStopIndex(nextIdx);
@@ -71,14 +163,98 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
     }
   };
 
+  const filteredStops = useMemo(() => {
+    const stops = activeRoute.stops || [];
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return stops;
+    return stops.filter(
+      (st) =>
+        String(st.name || '').toLowerCase().includes(q) ||
+        String(st.morningPickup || '').toLowerCase().includes(q) ||
+        String(st.eveningDropoff || '').toLowerCase().includes(q) ||
+        String(st.stopNumber || '').includes(q)
+    );
+  }, [activeRoute, searchQuery]);
+
   const handleSendDelay = (e) => {
     e.preventDefault();
     setDelayModalOpen(false);
+    fetch(`/api/trips/${activeTripId}/delay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        minutes: delayMinutes,
+        reason: delayReason,
+        routeName: activeRoute.routeName
+      })
+    }).catch(() => null);
+    setAlerts((prev) => [
+      {
+        id: Date.now(),
+        title: `${activeRoute.routeName}: ${delayMinutes} mins Delay Broadcasted`,
+        detail: `Reason: ${delayReason} • Sent to all route passengers`,
+        borderColor: '#F26A21',
+        bgColor: '#fff7ed'
+      },
+      ...prev
+    ]);
     showToast(`Broadcasted ${delayMinutes} mins delay alert to all passengers.`);
+  };
+
+  const handleRestartTrip = () => {
+    fetch(`/api/trips/${activeTripId}/reset`, { method: 'POST' }).catch(() => null);
+    setCurrentStopIndex(0);
+    setTripStatus('In Progress');
+    showToast(`Trip restarted for ${activeRoute.routeName}`);
+  };
+
+  const handleReportCongestion = () => {
+    fetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `${activeRoute.routeName}: Road Congestion Reported`,
+        detail: `${busNumber} reported heavy corridor traffic • Just now`,
+        target: 'General Campus Alert',
+        kind: 'alert'
+      })
+    }).catch(() => null);
+    showToast('Traffic alert logged and sent to CDGI dispatch.');
+  };
+
+  const handleSaveInspection = () => {
+    fetch('/api/inspections', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        busNumber,
+        driverName,
+        ...inspection
+      })
+    }).catch(() => null);
+    showToast(`Vehicle inspection saved for ${busNumber}`);
   };
 
   const handleTriggerSos = () => {
     setSosActive(true);
+    fetch(`/api/trips/${activeTripId}/sos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        busNumber,
+        routeName: activeRoute.routeName
+      })
+    }).catch(() => null);
+    setAlerts((prev) => [
+      {
+        id: Date.now(),
+        title: `EMERGENCY SOS SENT (${busNumber})`,
+        detail: 'Campus Security & Transport Desk (+91 731 4243600) alerted with live GPS.',
+        borderColor: '#dc2626',
+        bgColor: '#fef2f2'
+      },
+      ...prev
+    ]);
     showToast('EMERGENCY SOS SENT to CDGI Transport Desk (+91 731 4243600)');
   };
 
@@ -99,14 +275,14 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
             { id: 'dashboard', label: 'Trip Dashboard', icon: LayoutDashboard },
             { id: 'stops', label: 'Route & Stops', icon: RouteIcon },
             { id: 'inspection', label: 'Bus Health & Fuel', icon: Gauge },
-            { id: 'alerts', label: 'Dispatch Alerts', icon: Bell, badge: 2 },
+            { id: 'alerts', label: 'Dispatch Alerts', icon: Bell, badge: alerts.length },
             { id: 'settings', label: 'Driver Profile', icon: ShieldCheck }
           ].map(({ id, label, icon: Icon, badge }) => (
             <button
               key={id}
               type="button"
               className={`driver-nav-item ${activeTab === id ? 'active' : ''}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => selectTab(id)}
             >
               <Icon size={18} />
               <span>{label}</span>
@@ -181,11 +357,11 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
             <button 
               type="button" 
               className="topbar-bell-btn"
-              onClick={() => setActiveTab('alerts')}
+              onClick={() => selectTab('alerts')}
               title="Notifications"
             >
               <Bell size={20} />
-              <span className="bell-badge-count">2</span>
+              <span className="bell-badge-count">{alerts.length}</span>
             </button>
 
             {/* Driver Profile Dropdown */}
@@ -205,7 +381,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     <small>CDGI Commercial Pilot • ID: DRV-042</small>
                   </div>
                   <hr />
-                  <button type="button" onClick={() => setActiveTab('settings')}>
+                  <button type="button" onClick={() => selectTab('settings')}>
                     <ShieldCheck size={15} /> Driver Credentials
                   </button>
                   <button type="button" className="menu-logout-btn" onClick={onLogout}>
@@ -270,11 +446,10 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                       <button 
                         type="button" 
                         className="btn-next-stop"
-                        onClick={handleNextStop}
-                        disabled={tripStatus === 'Completed'}
+                        onClick={tripStatus === 'Completed' ? handleRestartTrip : handleNextStop}
                       >
                         <CheckCircle2 size={16} />
-                        <span>{tripStatus === 'Completed' ? 'Trip Ended' : 'Mark Next Stop'}</span>
+                        <span>{tripStatus === 'Completed' ? 'Restart Trip' : 'Mark Next Stop'}</span>
                       </button>
                       <button 
                         type="button" 
@@ -413,10 +588,11 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     </div>
 
                     <div className="driver-stops-scroll-list">
-                      {activeRoute.stops.map((st, i) => {
-                        const isPassed = i < currentStopIndex;
-                        const isCurrent = i === currentStopIndex;
-                        const isUpcoming = i > currentStopIndex;
+                      {filteredStops.map((st, i) => {
+                        const actualIndex = (activeRoute.stops || []).findIndex((x) => x.stopNumber === st.stopNumber);
+                        const idx = actualIndex >= 0 ? actualIndex : i;
+                        const isPassed = idx < currentStopIndex;
+                        const isCurrent = idx === currentStopIndex;
 
                         return (
                           <div 
@@ -427,7 +603,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                               <div className="stop-marker-dot">
                                 {isPassed ? '✓' : st.stopNumber}
                               </div>
-                              {i < activeRoute.stops.length - 1 && <div className="stop-timeline-line" />}
+                              {i < filteredStops.length - 1 && <div className="stop-timeline-line" />}
                             </div>
 
                             <div className="stop-info-body">
@@ -475,7 +651,7 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     <button 
                       type="button" 
                       className="driver-action-tile tile-blue"
-                      onClick={() => showToast('Traffic alert logged for Khandwa Road corridor.')}
+                      onClick={handleReportCongestion}
                     >
                       <Radio size={20} />
                       <div>
@@ -525,23 +701,26 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                     </tr>
                   </thead>
                   <tbody>
-                    {activeRoute.stops.map((st, i) => (
+                    {filteredStops.map((st, i) => {
+                      const actualIndex = (activeRoute.stops || []).findIndex((x) => x.stopNumber === st.stopNumber);
+                      const idx = actualIndex >= 0 ? actualIndex : i;
+                      return (
                       <tr key={st.stopNumber}>
                         <td><strong>#{st.stopNumber}</strong></td>
                         <td><strong>{st.name}</strong></td>
                         <td style={{ color: '#005A50', fontWeight: 700 }}>{st.morningPickup}</td>
                         <td style={{ color: '#F26A21', fontWeight: 700 }}>{st.eveningDropoff}</td>
                         <td>
-                          {i < currentStopIndex ? (
+                          {idx < currentStopIndex ? (
                             <span className="status-pill pill-green">Passed</span>
-                          ) : i === currentStopIndex ? (
+                          ) : idx === currentStopIndex ? (
                             <span className="status-pill pill-orange">Active Stop</span>
                           ) : (
                             <span className="status-pill" style={{ background: '#f1f5f9', color: '#64748b' }}>Scheduled</span>
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -564,39 +743,86 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Fuel size={24} color="#005A50" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Diesel Fuel Tank</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: 0 }}>86%</p>
-                  <small style={{ color: '#059669' }}>Sufficient for 180 km</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#005A50', margin: '0 0 8px' }}>{inspection.fuelLevel}%</p>
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    value={inspection.fuelLevel}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, fuelLevel: Number(e.target.value) }))}
+                    style={{ width: '100%' }}
+                  />
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Gauge size={24} color="#0284c7" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Tire Pressure</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: 0 }}>34 PSI</p>
-                  <small style={{ color: '#059669' }}>All 6 tires nominal</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#0284c7', margin: '0 0 8px' }}>{inspection.tirePressure} PSI</p>
+                  <input
+                    type="range"
+                    min="26"
+                    max="42"
+                    value={inspection.tirePressure}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, tirePressure: Number(e.target.value) }))}
+                    style={{ width: '100%' }}
+                  />
                 </div>
 
                 <div className="panel-white-card" style={{ padding: '16px' }}>
                   <Wrench size={24} color="#F26A21" />
                   <h4 style={{ margin: '8px 0 4px', fontSize: '14px' }}>Engine & Brakes</h4>
-                  <p style={{ fontSize: '24px', fontWeight: 800, color: '#059669', margin: 0 }}>PASSED</p>
-                  <small style={{ color: '#64748b' }}>Serviced 3 days ago</small>
+                  <p style={{ fontSize: '24px', fontWeight: 800, color: inspection.engineStatus === 'PASSED' ? '#059669' : '#ea580c', margin: '0 0 8px' }}>{inspection.engineStatus}</p>
+                  <select
+                    value={inspection.engineStatus}
+                    onChange={(e) => setInspection((prev) => ({ ...prev, engineStatus: e.target.value }))}
+                    style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12.5px' }}
+                  >
+                    <option value="PASSED">PASSED</option>
+                    <option value="SERVICE">SERVICE REQUIRED</option>
+                  </select>
                 </div>
               </div>
 
               <div className="panel-white-card">
-                <h4 style={{ margin: '0 0 14px' }}>Safety Verification Items</h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                  <h4 style={{ margin: 0 }}>Safety Verification Items</h4>
+                  <button type="button" className="btn-next-stop" onClick={handleSaveInspection}>
+                    <CheckCircle2 size={15} />
+                    <span>Save Inspection</span>
+                  </button>
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> First Aid Kit & Emergency Medical Kit Verified
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.firstAidOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, firstAidOk: e.target.checked }))}
+                    />
+                    First Aid Kit & Emergency Medical Kit Verified
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> Fire Extinguisher (CO2 2kg) Inspected & Charged
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.fireExtinguisherOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, fireExtinguisherOk: e.target.checked }))}
+                    />
+                    Fire Extinguisher (CO2 2kg) Inspected & Charged
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> GPS Tracking Transponder Connected to CDGI Server
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.gpsOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, gpsOk: e.target.checked }))}
+                    />
+                    GPS Tracking Transponder Connected to CDGI Server
                   </label>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <input type="checkbox" defaultChecked /> Emergency Exit Doors Unlocked & Tested
+                    <input
+                      type="checkbox"
+                      checked={Boolean(inspection.emergencyExitOk)}
+                      onChange={(e) => setInspection((prev) => ({ ...prev, emergencyExitOk: e.target.checked }))}
+                    />
+                    Emergency Exit Doors Unlocked & Tested
                   </label>
                 </div>
               </div>
@@ -611,14 +837,20 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
               </div>
               <div className="panel-white-card">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  <div style={{ padding: '14px', borderLeft: '4px solid #005A50', background: '#f8fafc', borderRadius: '4px' }}>
-                    <strong>Route 1 Morning Transit Operational</strong>
-                    <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>All 10 stops active. Follow standard pickup schedule.</p>
-                  </div>
-                  <div style={{ padding: '14px', borderLeft: '4px solid #F26A21', background: '#fff7ed', borderRadius: '4px' }}>
-                    <strong>Advisory: Khandwa Road Construction</strong>
-                    <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>Expect minor 5-minute delays near Tejaji Nagar intersection.</p>
-                  </div>
+                  {alerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      style={{
+                        padding: '14px',
+                        borderLeft: `4px solid ${alert.borderColor}`,
+                        background: alert.bgColor,
+                        borderRadius: '4px'
+                      }}
+                    >
+                      <strong>{alert.title}</strong>
+                      <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>{alert.detail}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
@@ -629,7 +861,8 @@ export function DriverDashboard({ user, onLogout, onSwitchToStudent, onSwitchToA
             <UnifiedSettings
               user={user}
               onLogout={onLogout}
-              onBack={() => setActiveTab('dashboard')}
+              onUpdateUser={onUpdateUser}
+              onBack={() => selectTab('dashboard')}
             />
           )}
         </main>

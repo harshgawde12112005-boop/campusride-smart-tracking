@@ -33,6 +33,11 @@ export function LiveLeafletMap({
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearchResults, setShowSearchResults] = useState(false);
 
+  useEffect(() => {
+    setActiveRouteId(routeId);
+    setViewMode('single');
+  }, [routeId]);
+
   const currentRoute = useMemo(() => {
     return CDGI_ROUTES.find(r => r.id === Number(activeRouteId)) || CDGI_ROUTES[0];
   }, [activeRouteId]);
