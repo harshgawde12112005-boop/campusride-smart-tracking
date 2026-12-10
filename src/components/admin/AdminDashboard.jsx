@@ -656,6 +656,17 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                 <span>Student View</span>
               </button>
             )}
+            {onSwitchToDriver && (
+              <button
+                type="button"
+                className="role-switcher-pill-btn"
+                onClick={onSwitchToDriver}
+                title="Switch to Driver Dashboard View"
+              >
+                <BusIcon size={15} />
+                <span>Driver View</span>
+              </button>
+            )}
 
             {onSwitchToDriver && (
               <button
@@ -706,6 +717,11 @@ export default function AdminDashboard({ user, currentTab = null, onTabChange = 
                   {onSwitchToStudent && (
                     <button type="button" onClick={onSwitchToStudent}>
                       <GraduationCap size={15} /> Switch to Student View
+                    </button>
+                  )}
+                  {onSwitchToDriver && (
+                    <button type="button" onClick={onSwitchToDriver}>
+                      <BusIcon size={15} /> Switch to Driver View
                     </button>
                   )}
                   <button type="button" className="menu-logout-btn" onClick={onLogout}>

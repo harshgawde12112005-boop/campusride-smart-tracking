@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import Login from "./components/login/login.jsx";
+
+import Login from "./components/login/login";
 import StudentDashboard from "./components/student/StudentDashboard";
 import AdminDashboard from "./components/admin/AdminDashboard";
 import DriverDashboard from "./components/driver/DriverDashboard";
@@ -92,6 +93,31 @@ function saveStoredUser(profile) {
     return;
   }
 }
+
+const usersByRole = {
+  student: {
+    name: "Harsh Gawde",
+    email: "harsh_gawde@cdgi.edu.in",
+    role: "student",
+    branch: "AI & DS",
+    year: "3rd Year",
+    preferredStop: "CDGI Main Gate",
+  },
+  admin: {
+    name: "CDGI Administrator",
+    email: "admin@cdgi.edu.in",
+    role: "admin",
+    department: "CDGI Fleet Control",
+  },
+  driver: {
+    name: "MR. SUMIT",
+    email: "driver@cdgi.edu.in",
+    role: "driver",
+    busNumber: "Bus #1",
+    route: "Route 1",
+    phone: "+91 9826014120",
+  },
+};
 
 function App() {
   const [user, setUser] = useState(readStoredUser);
@@ -253,6 +279,7 @@ function App() {
       onLogout={handleLogout}
       onUpdateUser={handleUpdateUser}
       onSwitchToAdmin={() => switchRole("admin")}
+      onSwitchToDriver={() => switchRole("driver")}
     />
   );
 }

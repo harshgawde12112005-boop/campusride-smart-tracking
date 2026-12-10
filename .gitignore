@@ -1,6 +1,3 @@
-# Local SPA shell (ignored from repo)
-index.html
-
 # Logs
 logs
 *.log
@@ -26,3 +23,6 @@ server/*.db*
 *.njsproj
 *.sln
 *.sw?
+
+.venv/
+.vscode/
