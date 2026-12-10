@@ -26,7 +26,8 @@ import {
   Info,
   ShieldCheck,
   Menu,
-  X
+  X,
+  Trash2
 } from "lucide-react";
 import { CampusRideLogo } from "../common/BrandLogos";
 import LiveLeafletMap from "../common/LiveLeafletMap";
@@ -289,11 +290,16 @@ function RealisticCampusMap({ buses, selectedBus, zoom, setZoom }) {
   );
 }
 
-export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSwitchToDriver }) {
-  const [page, setPage] = useState("Dashboard");
+export default function StudentDashboard({ user, currentPage = null, onPageChange = null, onLogout, onUpdateUser, onSwitchToAdmin, onSwitchToDriver }) {
+  const [internalPage, setInternalPage] = useState("Dashboard");
+  const page = currentPage || internalPage;
   const [query, setQuery] = useState("");
   const [buses, setBuses] = useState(initialBuses);
+  const [routesList, setRoutesList] = useState(CDGI_ROUTES);
+  const [routeFilter, setRouteFilter] = useState("");
   const [selectedBus, setSelectedBus] = useState(1);
+  const [selectedRouteId, setSelectedRouteId] = useState(1);
+  const [liveEta, setLiveEta] = useState(null);
   const [notifications, setNotifications] = useState(initialNotifications);
   const [zoom, setZoom] = useState(1);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -302,6 +308,138 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
   const [mlLoading, setMlLoading] = useState(false);
   const [mlRefreshTick, setMlRefreshTick] = useState(0);
   const studentName = user?.name || "Harsh Gawde";
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/routes')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.routes) && data.routes.length > 0) {
+          setRoutesList(data.routes);
+        }
+      })
+      .catch(() => null);
+    fetch('/api/buses')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.buses) && data.buses.length > 0) {
+          setBuses(
+            data.buses.slice(0, 6).map((b, i) => ({
+              id: b.id,
+              name: b.route || `Route ${i + 1}`,
+              busNo: b.number,
+              route: `${b.origin || 'City'} → ${b.destination || 'CDGI'}`,
+              nextStop: b.location || 'CDGI Main Gate',
+              eta: 2 + (i * 3),
+              etaTime: b.time || '08:10 AM',
+              status: b.status || 'On Time',
+              x: 440,
+              y: 280,
+              color: i === 0 ? 'green' : i === 1 ? 'blue' : 'orange',
+              stops: [b.origin || 'City', b.location || 'Midway', b.destination || 'CDGI Main Gate'],
+              times: ['8:10 AM', '9:20 AM', '11:30 AM']
+            }))
+          );
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadEta = () => {
+      fetch(`/api/eta/${selectedRouteId}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (active && data?.ok) {
+            setLiveEta(data);
+          }
+        })
+        .catch(() => null);
+    };
+    loadEta();
+    const etaTimer = setInterval(loadEta, 8000);
+    return () => {
+      active = false;
+      clearInterval(etaTimer);
+    };
+  }, [selectedRouteId]);
+
+  useEffect(() => {
+    let active = true;
+
+    const syncNotifications = async () => {
+      try {
+        const response = await fetch('/api/notifications');
+        if (response.ok) {
+          const data = await response.json();
+          if (active && Array.isArray(data?.notifications)) {
+            const visibleForStudent = data.notifications.filter(
+              (item) => item.target !== 'Broadcast to Drivers'
+            );
+            setNotifications(visibleForStudent);
+            return;
+          }
+        }
+      } catch {
+        try {
+          const cached = JSON.parse(localStorage.getItem('cdgi_shared_notifications') || '[]');
+          if (active && Array.isArray(cached) && cached.length > 0) {
+            setNotifications((prev) => {
+              const existingIds = new Set(prev.map((n) => n.id));
+              const merged = cached.filter(
+                (n) => n.target !== 'Broadcast to Drivers' && !existingIds.has(n.id)
+              );
+              return merged.length > 0 ? [...merged, ...prev] : prev;
+            });
+          }
+        } catch {
+          return;
+        }
+      }
+    };
+
+    syncNotifications();
+    const timer = setInterval(syncNotifications, 4000);
+    window.addEventListener('focus', syncNotifications);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener('focus', syncNotifications);
+    };
+  }, []);
+
+  const markNotificationRead = (notifId) => {
+    setNotifications((prev) =>
+      prev.map((item) => (item.id === notifId ? { ...item, unread: false } : item))
+    );
+    fetch(`/api/notifications/${notifId}/read`, { method: 'PATCH' }).catch(() => null);
+  };
+
+  const markAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((item) => ({ ...item, unread: false })));
+    fetch('/api/notifications/read-all', { method: 'PATCH' }).catch(() => null);
+  };
+
+  const deleteNotification = (notifId) => {
+    setNotifications((prev) => prev.filter((item) => item.id !== notifId));
+    fetch(`/api/notifications/${notifId}`, { method: 'DELETE' }).catch(() => null);
+  };
+
+  const filteredRoutes = useMemo(() => {
+    const q = routeFilter.trim().toLowerCase();
+    if (!q) return routesList;
+    return routesList.filter(
+      (r) =>
+        String(r.routeName || '').toLowerCase().includes(q) ||
+        String(r.origin || '').toLowerCase().includes(q) ||
+        String(r.busNumber || '').toLowerCase().includes(q) ||
+        String(r.driverName || '').toLowerCase().includes(q)
+    );
+  }, [routesList, routeFilter]);
 
   const searchResults = useMemo(() => {
     return searchTransitStops(query);
@@ -360,7 +498,11 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
         : "status-on-time";
 
   const go = (target) => {
-    setPage(target);
+    if (onPageChange) {
+      onPageChange(target);
+    } else {
+      setInternalPage(target);
+    }
     setProfileOpen(false);
     setMobileMenuOpen(false);
   };
@@ -459,7 +601,8 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       key={i}
                       className="search-item-row"
                       onClick={() => {
-                        go("My Routes");
+                        setSelectedRouteId(Number(st.routeNumber) || 1);
+                        go("Live Tracking");
                         setQuery("");
                       }}
                     >
@@ -534,7 +677,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                 <div className="profile-dropdown-menu" onClick={(e) => e.stopPropagation()}>
                   <div className="profile-dropdown-info">
                     <strong>{studentName}</strong>
-                    <span>student@cdgi.edu.in</span>
+                    <span>{user?.email || "harsh_gawde@cdgi.edu.in"}</span>
                     <small>B.Tech AI & DS • 3rd Year</small>
                   </div>
                   <hr />
@@ -612,9 +755,12 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       {predictedStatus}
                     </span>
                   </div>
-                  <h3 className="stat-main-title">{activeBus.name}</h3>
+                  <h3 className="stat-main-title">{liveEta?.routeName || activeBus.name}</h3>
                   <p className="stat-subtext">
-                    Arriving at {activeBus.nextStop} •{" "}
+                    {liveEta
+                      ? `${liveEta.busNumber} • ${liveEta.currentLocation}`
+                      : `Arriving at ${activeBus.nextStop}`}{" "}
+                    •{" "}
                     <span className="ml-delay-meta">
                       {predictedDelay > 0
                         ? `+${predictedDelay} min delay`
@@ -630,7 +776,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       <span>
                         {mlLoading && !mlPrediction
                           ? "Predicting..."
-                          : `${predictedEta} mins ETA`}
+                          : `${mlPrediction ? predictedEta : (liveEta?.etaMinutes ?? predictedEta)} mins ETA`}
                       </span>
                       <ChevronRight size={13} />
                     </button>
@@ -639,14 +785,26 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       className="ml-refresh-btn"
                       onClick={() => setMlRefreshTick((t) => t + 1)}
                       title={
-                        mlPrediction?.isFallback
-                          ? "Offline estimate (click to retry ML service)"
-                          : "Live ML prediction (click to refresh)"
+                        mlLoading
+                          ? "Syncing ML prediction..."
+                          : mlPrediction?.isFallback
+                            ? "Offline estimate (click to retry ML service)"
+                            : mlPrediction
+                              ? "Live ML prediction (click to refresh)"
+                              : "Estimated ETA (click to refresh)"
                       }
                       aria-label="Refresh ETA prediction"
                     >
                       <RefreshCw size={12} className={mlLoading ? "spin-icon" : ""} />
-                      <span>{mlPrediction?.isFallback ? "Offline Est." : "ML Live"}</span>
+                      <span>
+                        {mlLoading
+                          ? "ML Syncing..."
+                          : !mlPrediction
+                            ? "Est. ETA"
+                            : mlPrediction.isFallback
+                              ? "Offline Est."
+                              : "ML Live"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -727,7 +885,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                       </button>
                     </div>
 
-                    <LiveLeafletMap routeId={1} height="415px" />
+                    <LiveLeafletMap routeId={selectedRouteId} height="415px" />
                   </div>
                 </div>
 
@@ -750,7 +908,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                     </div>
 
                     <div className="upcoming-bus-list">
-                      <div className="upcoming-bus-item">
+                      <div
+                        className="upcoming-bus-item"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setSelectedBus(1);
+                          setSelectedRouteId(1);
+                          go("Live Tracking");
+                        }}
+                      >
                         <div className="route-circle-badge circle-green">A</div>
                         <div className="upcoming-item-details">
                           <div className="upcoming-item-top">
@@ -766,7 +932,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                         <ChevronRight size={15} className="item-arrow" />
                       </div>
 
-                      <div className="upcoming-bus-item">
+                      <div
+                        className="upcoming-bus-item"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => {
+                          setSelectedBus(2);
+                          setSelectedRouteId(2);
+                          go("Live Tracking");
+                        }}
+                      >
                         <div className="route-circle-badge circle-blue">B</div>
                         <div className="upcoming-item-details">
                           <div className="upcoming-item-top">
@@ -811,7 +985,15 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
 
                     <div className="recent-notif-list">
                       {notifications.map((notif) => (
-                        <div key={notif.id} className="recent-notif-item">
+                        <div
+                          key={notif.id}
+                          className="recent-notif-item"
+                          style={{ cursor: "pointer", opacity: notif.unread ? 1 : 0.72 }}
+                          onClick={() => {
+                            markNotificationRead(notif.id);
+                            go("Notifications");
+                          }}
+                        >
                           <div className={`notif-icon-circle ${notif.iconColor}`}>
                             {notif.letter}
                           </div>
@@ -920,7 +1102,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                 </button>
               </div>
               <div className="panel-white-card" style={{ padding: "16px" }}>
-                <LiveLeafletMap routeId={1} height="520px" />
+                <LiveLeafletMap routeId={selectedRouteId} height="520px" />
               </div>
             </div>
           )}
@@ -930,7 +1112,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
             <div className="subpage-container">
               <div className="subpage-header">
                 <div>
-                  <h2>🔀 Official CDGI Transit Routes ({CDGI_ROUTES.length} Routes • 380+ Stops)</h2>
+                  <h2>🔀 Official CDGI Transit Routes ({routesList.length} Routes • 380+ Stops)</h2>
                   <p style={{ color: '#64748b', fontSize: '12.5px', margin: '4px 0 0' }}>
                     Connected to official transit database: Indore, Mhow, Dewas, Sanawad, Pithampur & Dhar
                   </p>
@@ -939,8 +1121,24 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                   ← Back to Dashboard
                 </button>
               </div>
+              <div style={{ marginBottom: '14px' }}>
+                <input
+                  type="text"
+                  value={routeFilter}
+                  onChange={(e) => setRouteFilter(e.target.value)}
+                  placeholder="Filter routes by name, origin, bus, or driver..."
+                  style={{
+                    width: '100%',
+                    maxWidth: '420px',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '13px'
+                  }}
+                />
+              </div>
               <div className="subpage-routes-grid">
-                {CDGI_ROUTES.map((r) => (
+                {filteredRoutes.map((r) => (
                   <div key={r.id} className="panel-white-card" style={{ padding: "18px" }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -956,6 +1154,19 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
                     <p style={{ color: "#64748b", fontSize: '12px', margin: '0 0 10px' }}>
                       <strong>Route:</strong> {r.origin} ➔ CDGI Main Gate (Arrival: 08:45 AM | Departure: 03:00 PM)
                     </p>
+
+                    <button
+                      type="button"
+                      className="pill-action-btn mint-pill"
+                      style={{ marginBottom: '10px' }}
+                      onClick={() => {
+                        setSelectedRouteId(r.id);
+                        go("Live Tracking");
+                      }}
+                    >
+                      <MapPin size={13} />
+                      <span>Track Live</span>
+                    </button>
 
                     <details style={{ marginTop: '10px', fontSize: '12px' }}>
                       <summary style={{ cursor: 'pointer', fontWeight: 700, color: '#005A50' }}>
@@ -981,17 +1192,55 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
             <div className="subpage-container">
               <div className="subpage-header">
                 <h2>🔔 Real-time Notifications & Alerts</h2>
-                <button type="button" className="subpage-back-btn" onClick={() => go("Dashboard")}>
-                  ← Back to Dashboard
-                </button>
+                <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+                  {unreadCount > 0 && (
+                    <button type="button" className="subpage-back-btn" onClick={markAllNotificationsRead}>
+                      Mark All Read ({unreadCount})
+                    </button>
+                  )}
+                  <button type="button" className="subpage-back-btn" onClick={() => go("Dashboard")}>
+                    ← Back to Dashboard
+                  </button>
+                </div>
               </div>
               <div className="panel-white-card" style={{ padding: "20px" }}>
                 {notifications.map((n) => (
-                  <div key={n.id} style={{ display: "flex", alignItems: "center", gap: "14px", padding: "12px 0", borderBottom: "1px solid #f1f5f9" }}>
-                    <div className={`notif-icon-circle ${n.iconColor}`}>{n.letter}</div>
-                    <div>
-                      <strong>{n.title}</strong>
-                      <p style={{ fontSize: "12px", color: "#64748b" }}>{n.desc}</p>
+                  <div
+                    key={n.id}
+                    onClick={() => markNotificationRead(n.id)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "14px",
+                      padding: "12px 0",
+                      borderBottom: "1px solid #f1f5f9",
+                      cursor: "pointer",
+                      opacity: n.unread ? 1 : 0.72
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+                      <div className={`notif-icon-circle ${n.iconColor}`}>{n.letter}</div>
+                      <div>
+                        <strong>{n.title}</strong>
+                        <p style={{ fontSize: "12px", color: "#64748b" }}>{n.desc}</p>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ fontSize: "11px", fontWeight: 700, color: n.unread ? "#ea580c" : "#059669" }}>
+                        {n.unread ? "Unread" : "Read"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteNotification(n.id);
+                        }}
+                        title="Delete notification"
+                        style={{ background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer', padding: '4px' }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -1004,6 +1253,7 @@ export default function StudentDashboard({ user, onLogout, onSwitchToAdmin, onSw
             <UnifiedSettings
               user={user}
               onLogout={onLogout}
+              onUpdateUser={onUpdateUser}
               onBack={() => go("Dashboard")}
             />
           )}

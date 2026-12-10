@@ -4,12 +4,16 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-  "dev": "concurrently -n UI,ML -c cyan,green \"npm run dev:ui\" \"npm run dev:ml\"",
-  "dev:ui": "vite",
-  "dev:ml": ".\\.venv\\Scripts\\python.exe -m uvicorn app:app --app-dir ml_service --reload",
-  "build": "vite build",
-  "preview": "vite preview"
-},
+    "dev": "concurrently -n UI,API,ML -c cyan,yellow,green \"npm run dev:ui\" \"npm run server\" \"npm run dev:ml\"",
+    "dev:ui": "vite",
+    "dev:ml": ".\\.venv\\Scripts\\python.exe -m uvicorn app:app --app-dir ml_service --reload",
+    "server": "node server/server.js",
+    "start": "node server/server.js",
+    "build": "vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "test": "node --test tests/api.test.js"
+  },
   "dependencies": {
     "cors": "^2.8.6",
     "express": "^5.3.0",
