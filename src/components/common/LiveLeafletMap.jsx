@@ -13,6 +13,7 @@ const ROUTE_PALETTE = [
 
 export function LiveLeafletMap({ 
   routeId = 1, 
+  onRouteChange = null,
   onSelectStop = null, 
   height = '460px', 
   showControls = true 
@@ -383,10 +384,14 @@ export function LiveLeafletMap({
   };
 
   const handleSelectSearchStop = (st) => {
+    const nextRouteId = Number(st.routeNumber) || 1;
     setSearchQuery('');
     setShowSearchResults(false);
     setViewMode('single');
-    setActiveRouteId(st.routeNumber);
+    setActiveRouteId(nextRouteId);
+    if (onRouteChange) {
+      onRouteChange(nextRouteId);
+    }
 
     setTimeout(() => {
       if (mapInstanceRef.current) {
@@ -426,7 +431,13 @@ export function LiveLeafletMap({
               <span className="ribbon-label">Route:</span>
               <select 
                 value={activeRouteId} 
-                onChange={(e) => setActiveRouteId(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextRouteId = Number(e.target.value);
+                  setActiveRouteId(nextRouteId);
+                  if (onRouteChange) {
+                    onRouteChange(nextRouteId);
+                  }
+                }}
                 className="ribbon-select"
               >
                 {CDGI_ROUTES.map(r => (

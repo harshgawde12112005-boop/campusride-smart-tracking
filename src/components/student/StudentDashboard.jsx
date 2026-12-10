@@ -446,7 +446,59 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
   }, [query]);
 
   const unreadCount = notifications.filter((n) => n.unread).length;
-  const activeBus = buses.find((b) => b.id === selectedBus) || buses[0] || initialBuses[0];
+
+  const selectedRoute = useMemo(
+    () =>
+      routesList.find(
+        (r) =>
+          Number(r.id) === Number(selectedRouteId) ||
+          Number(r.routeNumber) === Number(selectedRouteId)
+      ) ||
+      routesList[0] ||
+      CDGI_ROUTES[0],
+    [routesList, selectedRouteId]
+  );
+
+  useEffect(() => {
+    const matchingBus = buses.find(
+      (b) =>
+        Number(b.id) === Number(selectedRouteId) ||
+        (selectedRoute?.busNumber && b.busNo === selectedRoute.busNumber)
+    );
+    setSelectedBus(matchingBus ? matchingBus.id : Number(selectedRouteId) || 1);
+  }, [selectedRouteId, selectedRoute, buses]);
+
+  const activeBus = useMemo(() => {
+    const found = buses.find(
+      (b) =>
+        Number(b.id) === Number(selectedRouteId) ||
+        (selectedRoute?.busNumber && b.busNo === selectedRoute.busNumber) ||
+        Number(b.id) === Number(selectedBus)
+    );
+    const routeStops = (selectedRoute?.stops || []).map((s) => s.name || s);
+    if (found) {
+      return {
+        ...found,
+        name: selectedRoute?.routeName || found.name,
+        busNo: selectedRoute?.busNumber || found.busNo,
+        stops: routeStops.length > 0 ? routeStops : found.stops,
+      };
+    }
+    return {
+      id: Number(selectedRoute?.id || selectedRouteId) || 1,
+      name: selectedRoute?.routeName || `Route ${selectedRouteId}`,
+      busNo: selectedRoute?.busNumber || `Bus #${selectedRouteId}`,
+      route: `${selectedRoute?.origin || "City"} → ${selectedRoute?.destination || "CDGI"}`,
+      nextStop: routeStops[1] || routeStops[0] || "CDGI Main Gate",
+      eta: Math.max(4, Math.min(45, (routeStops.length || 5) * 2)),
+      etaTime: selectedRoute?.stops?.[0]?.morningPickup || "08:10 AM",
+      status: selectedRoute?.status || "On Time",
+      stops: routeStops.length > 0 ? routeStops : ["City Center", "Midway", "CDGI Main Gate"],
+    };
+  }, [buses, selectedBus, selectedRouteId, selectedRoute]);
+
+  const matchingLiveEta =
+    liveEta && Number(liveEta.routeId) === Number(selectedRouteId) ? liveEta : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -454,19 +506,64 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
 
     async function fetchPrediction() {
       setMlLoading(true);
-      const stopsCount = activeBus.stops?.length || 3;
-      const baseEta = Number(activeBus.eta || 6);
+      const routeIdNum = Number(selectedRoute?.id || selectedRouteId) || 1;
+      const totalStops = Math.max(
+        2,
+        selectedRoute?.totalStops ||
+          selectedRoute?.stops?.length ||
+          activeBus.stops?.length ||
+          6
+      );
+      const currentStopSeq = Math.min(
+        Math.max(1, Math.floor(totalStops * 0.35)),
+        totalStops - 1
+      );
+      const targetStopSeq = totalStops;
+      const stopsRemaining = Math.max(1, targetStopSeq - currentStopSeq);
+
+      const routeStatus =
+        matchingLiveEta?.status || selectedRoute?.status || activeBus.status || "On Time";
+      const trafficLevel =
+        routeStatus === "Delayed"
+          ? 3
+          : routeStatus === "Slightly Delayed" || routeIdNum % 3 === 2
+            ? 2
+            : 1;
+      const currentSpeed =
+        Number(matchingLiveEta?.speedKmph) ||
+        (trafficLevel === 3 ? 26.5 : trafficLevel === 2 ? 33.5 : 42.0);
+      const previousStopDelay =
+        matchingLiveEta?.delayMinutes !== undefined
+          ? Number(matchingLiveEta.delayMinutes)
+          : trafficLevel === 3
+            ? 4.2
+            : trafficLevel === 2
+              ? 1.8
+              : 0.4;
+      const historicalAvgMins =
+        Number(matchingLiveEta?.etaMinutes) ||
+        Math.max(
+          4,
+          Math.round((stopsRemaining * 2.8 + (routeIdNum % 5) * 1.2) * 10) / 10
+        );
+      const distanceToTargetKm = Math.max(
+        1.5,
+        Math.round(((historicalAvgMins / 60) * currentSpeed) * 10) / 10
+      );
+      const dwellTimeMins = trafficLevel === 3 ? 1.5 : trafficLevel === 2 ? 1.0 : 0.6;
+
       const result = await predictBusEta(
         {
-          route_id: activeBus.id,
-          current_stop_sequence: 2,
-          target_stop_sequence: stopsCount + 5,
-          distance_to_target_km: Math.max(1.5, Math.round(baseEta * 0.65 * 10) / 10),
-          current_speed_kmph: 36.5,
-          historical_avg_time_mins: baseEta,
-          traffic_level: activeBus.id === 2 ? 2 : 1,
-          stops_remaining_count: Math.max(1, stopsCount - 1),
-          previous_stop_delay_mins: activeBus.id === 2 ? 2.5 : 0.4,
+          route_id: routeIdNum,
+          current_stop_sequence: currentStopSeq,
+          target_stop_sequence: targetStopSeq,
+          distance_to_target_km: distanceToTargetKm,
+          current_speed_kmph: currentSpeed,
+          historical_avg_time_mins: historicalAvgMins,
+          traffic_level: trafficLevel,
+          stops_remaining_count: stopsRemaining,
+          dwell_time_at_last_stop_mins: dwellTimeMins,
+          previous_stop_delay_mins: previousStopDelay,
         },
         { signal: controller.signal }
       );
@@ -485,7 +582,18 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
       controller.abort();
       clearInterval(intervalId);
     };
-  }, [activeBus.id, activeBus.eta, activeBus.stops, mlRefreshTick]);
+  }, [
+    selectedRouteId,
+    selectedRoute,
+    activeBus.id,
+    activeBus.status,
+    activeBus.stops,
+    matchingLiveEta?.etaMinutes,
+    matchingLiveEta?.speedKmph,
+    matchingLiveEta?.delayMinutes,
+    matchingLiveEta?.status,
+    mlRefreshTick,
+  ]);
 
   const predictedEta = mlPrediction?.predicted_eta_minutes ?? activeBus.eta;
   const predictedDelay = mlPrediction?.predicted_delay_minutes ?? 0;
@@ -755,11 +863,11 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                       {predictedStatus}
                     </span>
                   </div>
-                  <h3 className="stat-main-title">{liveEta?.routeName || activeBus.name}</h3>
+                  <h3 className="stat-main-title">
+                    {matchingLiveEta?.routeName || selectedRoute?.routeName || activeBus.name}
+                  </h3>
                   <p className="stat-subtext">
-                    {liveEta
-                      ? `${liveEta.busNumber} • ${liveEta.currentLocation}`
-                      : `Arriving at ${activeBus.nextStop}`}{" "}
+                    {`${matchingLiveEta?.busNumber || selectedRoute?.busNumber || activeBus.busNo} • ${matchingLiveEta?.currentLocation || activeBus.nextStop}`}{" "}
                     •{" "}
                     <span className="ml-delay-meta">
                       {predictedDelay > 0
@@ -774,9 +882,9 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                       onClick={() => go("Live Tracking")}
                     >
                       <span>
-                        {mlLoading && !mlPrediction
+                        {mlLoading
                           ? "Predicting..."
-                          : `${mlPrediction ? predictedEta : (liveEta?.etaMinutes ?? predictedEta)} mins ETA`}
+                          : `${mlPrediction ? predictedEta : (matchingLiveEta?.etaMinutes ?? predictedEta)} mins ETA`}
                       </span>
                       <ChevronRight size={13} />
                     </button>
@@ -885,7 +993,11 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                       </button>
                     </div>
 
-                    <LiveLeafletMap routeId={selectedRouteId} height="415px" />
+                    <LiveLeafletMap
+                      routeId={selectedRouteId}
+                      onRouteChange={setSelectedRouteId}
+                      height="415px"
+                    />
                   </div>
                 </div>
 
@@ -1102,7 +1214,11 @@ export default function StudentDashboard({ user, currentPage = null, onPageChang
                 </button>
               </div>
               <div className="panel-white-card" style={{ padding: "16px" }}>
-                <LiveLeafletMap routeId={selectedRouteId} height="520px" />
+                <LiveLeafletMap
+                  routeId={selectedRouteId}
+                  onRouteChange={setSelectedRouteId}
+                  height="520px"
+                />
               </div>
             </div>
           )}
